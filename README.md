@@ -6,6 +6,9 @@
 
 Today, finding out what GBIF thinks of your dataset means uploading it to the GBIF Data Validator website and reading the report there. `dwccheck` runs the subset of those checks that can be decided from the file alone, on your machine, in seconds: required terms present, controlled vocabularies, date sanity and format, coordinate sanity, duplicate occurrenceIDs, and whether `country` and `countryCode` agree with each other. Every per-record finding is reported under the same flag GBIF itself would use — `COORDINATE_INVALID`, `ZERO_COORDINATE`, `BASIS_OF_RECORD_INVALID`, `RECORDED_DATE_INVALID`, `COUNTRY_MISMATCH`, … — with the term and the row, so you can fix the file until the real validator has nothing left to say.
 
+
+![dwccheck terminal demo](docs/demo.gif)
+
 ## Install
 
 ```console
