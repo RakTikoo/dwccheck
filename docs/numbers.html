@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Measured results — dwccheck by RakTikoo</title>
+<meta name="description" content="dwccheck's own numbers, verified from the repository on 2026-12-17: 43 flags (37 of GBIF's OccurrenceIssue flags plus 6 file-level codes of its own), 79 tests passing, and a generated corpus covering all 249 countries in its bundled table pinned at zero findings.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>Measured results</h1>
+
+<p>These are dwccheck's own numbers, taken from the
+<a href="https://github.com/RakTikoo/dwccheck">repository</a> and
+re-verified by running its test suite on 2026-12-17 (dwccheck
+0.1.0). There is no labelled corpus of real-world datasets with
+known GBIF validator outcomes that this page could honestly report
+against, so what is published is the flag set and the fixtures that
+pin it.</p>
+
+<h2>The flag set</h2>
+
+<table>
+  <tr><th>Measure</th><th>Count</th></tr>
+  <tr><td>Flags the tool can emit</td><td>43</td></tr>
+  <tr><td>Of those, GBIF's own OccurrenceIssue flags</td><td>37</td></tr>
+  <tr><td>File-level codes of this tool's own (<code>DWCCHECK_…</code>)</td><td>6</td></tr>
+  <tr><td>Error severity</td><td>31</td></tr>
+  <tr><td>Warning severity</td><td>12</td></tr>
+</table>
+
+<p>The oracles are the published ones, pinned in the tests: the
+Darwin Core term list (TDWG), GBIF's OccurrenceIssue vocabulary and
+flag definitions, and GBIF's BasisOfRecord / OccurrenceStatus /
+TypeStatus / Continent enumerations (GBIF API, read 2026-11-18).
+Country names and codes are ISO 3166-1 via the CC0
+<code>datasets/country-codes</code> dataset. If GBIF or TDWG changes
+a vocabulary, the pinning tests fail and the tables get regenerated.
+<code>dwccheck flags</code> prints every flag with GBIF's definition
+of it.</p>
+
+<h2>The test suite</h2>
+
+<pre><code>$ python3 run_tests.py
+Ran 79 tests — OK</code></pre>
+
+<p>The 79 tests (stdlib <code>unittest</code>, no dependencies)
+cover: every check on valid and invalid values, including the
+adversarial cases — non-existent dates, swapped coordinates,
+duplicate IDs, vocabulary near-misses, a valid in-range pair that
+must <em>not</em> be called swapped, and <code>eventID</code> repeats
+that must <em>not</em> be called duplicates; file problems (missing
+file, empty file, header-only, ragged rows, BOM + CRLF, TSV) all
+failing with clean one-line errors, never tracebacks; a generated
+valid corpus cycling all 249 countries in the bundled table, pinned
+at zero errors and zero warnings; and the two shipped examples,
+whose outputs are pinned byte-for-byte against golden files.</p>
+
+<p>The two examples were re-run for this page on 2026-12-17:
+<code>examples/occurrences_messy.csv</code> produces 12 errors and 4
+warnings (exit 1); <code>examples/occurrences_clean.csv</code>
+produces none (exit 0).</p>
+
+<h2>What is not measured</h2>
+
+<ul>
+  <li><strong>No agreement rate with the real GBIF validator is claimed.</strong> The flag definitions and vocabularies are GBIF's published ones, pinned in tests — but dwccheck has not been run against a labelled set of real datasets with known validator outcomes, so no percentage agreement is stated.</li>
+  <li><strong>Map and backbone checks are out of scope by design</strong> — no coordinate-versus-country comparison, no taxon matching — so no number here says anything about the GBIF flags that need them.</li>
+  <li>The test corpus is the project's own. It pins the behaviour the flags describe; it is not independent evidence about files in the wild.</li>
+</ul>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/dwccheck">dwccheck by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Will GBIF flag my Darwin Core file? — dwccheck by RakTikoo</title>
+<meta name="description" content="The way to find out what GBIF thinks of an occurrence dataset is to upload it and read the validator report. dwccheck runs the file-only subset of those checks locally, in seconds, and reports each finding under GBIF's own flag name — before you upload.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "dwccheck by RakTikoo",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows, macOS, Linux",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "sameAs": "https://github.com/RakTikoo/dwccheck"
+}
+</script>
+</head>
+<body>
+
+<h1>Will GBIF flag my Darwin Core file?</h1>
+
+<p><strong>Today, finding out what GBIF thinks of your dataset means
+uploading it to the GBIF Data Validator and reading the report
+there.</strong> Many of the things the validator flags, though, can be
+decided from the file alone: a vocabulary value GBIF does not accept, a
+date that is not a real calendar date, coordinates of exactly 0, 0, a
+<code>country</code> and <code>countryCode</code> that contradict each
+other.</p>
+
+<p><a href="https://github.com/RakTikoo/dwccheck">dwccheck</a> runs
+that subset of checks locally, on your machine, in seconds — required
+terms present, controlled vocabularies, date sanity and format,
+coordinate sanity, duplicate occurrenceIDs, and country/code
+agreement. Every per-record finding is reported under the same flag
+GBIF itself would use — <code>COORDINATE_INVALID</code>,
+<code>ZERO_COORDINATE</code>, <code>BASIS_OF_RECORD_INVALID</code>,
+<code>RECORDED_DATE_INVALID</code>, <code>COUNTRY_MISMATCH</code> —
+with the term and the row, so you can fix the file until the real
+validator has nothing left to say. Nothing is uploaded: the check runs
+offline, standard library only.</p>
+
+<h2>Common validator flags it catches before upload</h2>
+
+<table>
+  <tr><th>What is wrong</th><th>Flag</th><th>What it means</th></tr>
+  <tr><td>basisOfRecord is "sighting"</td><td>BASIS_OF_RECORD_INVALID</td><td>Not one of GBIF's 11 BasisOfRecord values.</td></tr>
+  <tr><td>eventDate is not a real ISO 8601 date</td><td>RECORDED_DATE_INVALID</td><td>Bad format, or a date like 2021-02-30 that does not exist.</td></tr>
+  <tr><td>Coordinates are exactly 0, 0</td><td>ZERO_COORDINATE</td><td>Often a bad null coordinate.</td></tr>
+  <tr><td>Latitude and longitude appear swapped</td><td>PRESUMED_SWAPPED_COORDINATE</td><td>Latitude outside −90..90 that becomes valid when the pair is swapped.</td></tr>
+  <tr><td>country says France, countryCode says US</td><td>COUNTRY_MISMATCH</td><td>The two columns contradict each other.</td></tr>
+  <tr><td>The same occurrenceID on two rows</td><td>DWCCHECK_DUPLICATE_OCCURRENCE_ID</td><td>occurrenceIDs must be unique; a file-level code of this tool's own, since GBIF has no per-record flag for it.</td></tr>
+  <tr><td>A header that is not a Darwin Core term</td><td>DWCCHECK_…</td><td>Terms are case-sensitive — <code>DecimalLatitude</code> is flagged with the correction.</td></tr>
+</table>
+
+<p>The full check list — vocabularies, dates, coordinates, country,
+footprints, counts — is in the
+<a href="https://github.com/RakTikoo/dwccheck">repository README</a>,
+and <code>dwccheck flags</code> lists all 43 flags the tool can emit
+with GBIF's definition of each.</p>
+
+<h2>Install</h2>
+
+<p>dwccheck is pure Python (3.10+), with zero dependencies:</p>
+
+<pre><code>pip install git+https://github.com/RakTikoo/dwccheck
+dwccheck check occurrences.csv</code></pre>
+
+<p>Other routes — a release wheel, pipx, uv, Homebrew, Scoop, and a
+composite GitHub Action for CI — are in the
+<a href="https://github.com/RakTikoo/dwccheck">repository</a>.</p>
+
+<h2>Exit codes</h2>
+
+<table>
+  <tr><th>Exit code</th><th>Meaning</th></tr>
+  <tr><td>0</td><td>No errors found.</td></tr>
+  <tr><td>1</td><td>At least one error — fix the file before uploading to GBIF.</td></tr>
+  <tr><td>2</td><td>The file cannot be checked at all (missing, empty, unreadable) — always a clean one-line message, never a traceback.</td></tr>
+</table>
+
+<p>The exit codes make dwccheck usable as a CI gate: check the
+occurrence file a pipeline generates, before anyone uploads it.</p>
+
+<h2>Guides</h2>
+
+<ul>
+  <li><a href="check-a-darwin-core-file.html">How to check a Darwin Core file before uploading to GBIF</a> — the check run on a file where every row has a different problem, and on a clean file, with the real output.</li>
+  <li><a href="numbers.html">Measured results</a> — the flag count, the test suite, and the generated all-countries corpus that must produce zero findings.</li>
+</ul>
+
+<h2>What this is not</h2>
+
+<p>dwccheck reports only what can be proven from the file alone.
+Stated plainly, it does <strong>not</strong>:</p>
+
+<ul>
+  <li><strong>Compare coordinates against any map.</strong> GBIF's <code>COUNTRY_COORDINATE_MISMATCH</code> — "your coordinates fall outside the country you named" — needs real map data. dwccheck does not have it and does not fake it; the same goes for negated-coordinate detection, which needs to know where a record <em>should</em> be.</li>
+  <li><strong>Match taxa.</strong> Whether a <code>scientificName</code> matches GBIF's taxonomic backbone needs the backbone on a server. Offline, a name is only checked for being present.</li>
+  <li><strong>Unpack archives.</strong> It checks a single CSV/TSV occurrence file. Darwin Core Archives (a zip with <code>meta.xml</code>) and multi-file datasets are not unpacked in this version.</li>
+  <li><strong>Judge footprint geometry.</strong> <code>footprintWKT</code> is checked for being interpretable WKT, not for actually containing the record's coordinates.</li>
+</ul>
+
+<p>The full limits list, including the country table's
+internal-consistency-only scope, is in the
+<a href="https://github.com/RakTikoo/dwccheck">repository README</a>.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/dwccheck">dwccheck by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
