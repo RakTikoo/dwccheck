@@ -18,20 +18,20 @@ $ pip install git+https://github.com/RakTikoo/dwccheck
 Requires Python ≥ 3.10. **No dependencies** — standard library only. Everything runs offline; your file never leaves your machine.
 
 Or from the release files (no registry involved): download
-`dwccheck-0.1.0-py3-none-any.whl` from the
-[v0.1.0 release](https://github.com/RakTikoo/dwccheck/releases/tag/v0.1.0)
+`dwccheck-0.2.0-py3-none-any.whl` from the
+[v0.2.0 release](https://github.com/RakTikoo/dwccheck/releases/tag/v0.2.0)
 (check it against the release's SHA256SUMS if you want) and install it:
 
 ```console
-pip install dwccheck-0.1.0-py3-none-any.whl
+pip install dwccheck-0.2.0-py3-none-any.whl
 ```
 
-Or install straight from GitHub at the v0.1.0 tag:
+Or install straight from GitHub at the v0.2.0 tag:
 
 ```console
-pip install git+https://github.com/RakTikoo/dwccheck@v0.1.0
-pipx install git+https://github.com/RakTikoo/dwccheck@v0.1.0
-uv tool install git+https://github.com/RakTikoo/dwccheck@v0.1.0
+pip install git+https://github.com/RakTikoo/dwccheck@v0.2.0
+pipx install git+https://github.com/RakTikoo/dwccheck@v0.2.0
+uv tool install git+https://github.com/RakTikoo/dwccheck@v0.2.0
 ```
 
 With Homebrew (macOS/Linux):
@@ -92,6 +92,19 @@ result: FAIL — fix the errors before uploading to GBIF.
 
 Row numbers are line numbers in the file (the header is row 1), so you can jump straight to the record; for a record whose quoted field spans several lines, the number is the line where the record ends. Exit code is 0 when there are no errors, 1 when there are, 2 when the file cannot be checked at all — so `dwccheck` drops into a script or CI job as a gate before upload.
 
+A Darwin Core Archive — the zip GBIF datasets are actually distributed as — can be checked directly, without unpacking it yourself. `dwccheck` reads `meta.xml`, parses the core occurrence file with the dialect the metadata declares (delimiter, quoting, encoding, header lines), and runs the same checks on it:
+
+```console
+$ dwccheck check dataset.zip
+file: dataset.zip
+archive core: occurrence.txt (Darwin Core Archive)
+rows checked: 6 data rows, 23 columns
+summary: 0 error(s), 0 warning(s)
+result: PASS — no errors found.
+```
+
+Row numbers are then line numbers in the core file inside the archive. Extension files (multimedia, measurements, …) are listed in the report but not checked — they are not occurrence records, and the occurrence flags do not apply to them. A malformed archive (no `meta.xml`, a core file the metadata names but the zip does not contain, bad XML) fails with one clean error line and exit code 2, never a traceback.
+
 ## Usage
 
 ```
@@ -99,7 +112,7 @@ dwccheck check FILE [--format text|json|csv]
 dwccheck flags
 ```
 
-- Input is a single occurrence file, CSV or TSV (a `.txt` file's delimiter is sniffed from its first line). UTF-8, with or without a BOM.
+- Input is a single occurrence file, CSV or TSV (a `.txt` file's delimiter is sniffed from its first line), or a Darwin Core Archive `.zip` whose core occurrence file is checked. UTF-8, with or without a BOM.
 - `--format json` or `--format csv` gives the same findings in machine-readable form (one finding per object/row: row, flag, severity, term, value, message).
 - `dwccheck flags` lists every flag the tool can emit, with GBIF's definition of it. Flags named `DWCCHECK_…` are this tool's own file-level codes (missing column, duplicate ID, unknown header) — GBIF has no per-record flag for those, and the names keep the two apart.
 
@@ -137,7 +150,7 @@ Per record, under GBIF's own flag names:
 - **No border or gazetteer checks.** GBIF's `COUNTRY_COORDINATE_MISMATCH` — "your coordinates fall outside the country you named" — needs real map data. `dwccheck` does not have it and does not fake it: coordinates are never compared against any map, coastline or country boundary. The same goes for GBIF's negated-coordinate detection (`PRESUMED_NEGATED_LATITUDE`/`LONGITUDE`), which needs to know where the record *should* be, and for swapped-coordinate detection beyond the out-of-range signature above: a swapped pair that is still in range (Sydney's latitude in the longitude column, say) cannot be told from a genuine record in the Atlantic from the file alone, so no claim is made.
 - **No taxon matching.** Whether `scientificName` matches GBIF's taxonomic backbone (`TAXON_MATCH_NONE`, `TAXON_MATCH_FUZZY`, …) needs GBIF's backbone on a server. Offline, a name is only checked for being present.
 - **The country table is for internal consistency only.** The bundled ISO 3166 table answers one question: do `country` and `countryCode` in the same row name the same country? Name matching covers ISO common and official names plus common written variants ("USA", "Great Britain", "South Korea"); an unusual but legitimate name spelling can still be flagged `COUNTRY_INVALID` — if that happens, the code column is what GBIF keys on.
-- **One file, not an archive.** `dwccheck` checks a single CSV/TSV occurrence file. Darwin Core Archives (zip with `meta.xml`) and multi-file datasets are not unpacked in this version.
+- **Archives: the core file only.** A Darwin Core Archive's core occurrence file is checked; its extension files are listed but not checked, because they are not occurrence records and the occurrence flags do not apply to them. An archive whose core holds something other than occurrences (an Event core, say) is refused with a plain error. Darwin Core Data Package (DwC-DP) datasets are not supported — they describe themselves with a JSON data package, not `meta.xml`.
 - **Footprint geometry is not judged.** `footprintWKT` is checked for being interpretable WKT, but whether the footprint actually contains the record's coordinates (GBIF's `FOOTPRINT_WKT_MISMATCH`) needs a geometry engine that handles things like antimeridian-crossing polygons correctly; a partial version would false-flag valid data, so it is not attempted.
 - **Geological and DNA terms are not checked.** The geological-context terms (eon/era/period/epoch/age hierarchies) and DNA-sequence terms have their own GBIF flags, decided against the geological timescale and sequence vocabularies; they are outside this version's occurrence pre-flight scope.
 - **Vocabulary strictness is GBIF's, not the standard's letter.** Where GBIF's parser accepts spelling variants of a vocabulary value, so does `dwccheck`. Where a Darwin Core term has no GBIF occurrence flag (for example `sex` and `lifeStage`), it is not vocabulary-checked in this version rather than checked under an invented flag.
@@ -157,7 +170,7 @@ The oracles are the published ones, pinned in the tests: the Darwin Core term li
 $ python3 run_tests.py
 ```
 
-79 tests (stdlib `unittest`, no dependencies): the oracle-pinning tests above; every check on valid and invalid values, including the adversarial cases (non-existent dates, swapped coordinates, duplicate IDs, vocabulary near-misses, a valid in-range pair that must *not* be called swapped, `eventID` repeats that must *not* be called duplicates); file problems (missing file, empty file, header-only, ragged rows, BOM + CRLF, TSV) all failing with clean one-line errors, never tracebacks; a generated valid corpus cycling all 249 countries in the bundled table, pinned at zero errors and zero warnings; and the two shipped examples, whose outputs above are pinned byte-for-byte against golden files by the golden-output tests.
+94 tests (stdlib `unittest`, no dependencies): the oracle-pinning tests above; every check on valid and invalid values, including the adversarial cases (non-existent dates, swapped coordinates, duplicate IDs, vocabulary near-misses, a valid in-range pair that must *not* be called swapped, `eventID` repeats that must *not* be called duplicates); file problems (missing file, empty file, header-only, ragged rows, BOM + CRLF, TSV) all failing with clean one-line errors, never tracebacks; hand-built Darwin Core Archives (tab- and comma-delimited cores, a headerless core described only by `meta.xml`, an extension that is listed but not checked) checked against the same findings as the plain files, and malformed archives (not a zip, no `meta.xml`, bad XML, missing core file, non-occurrence core) all failing cleanly; a generated valid corpus cycling all 249 countries in the bundled table, pinned at zero errors and zero warnings; and the two shipped examples, whose outputs above are pinned byte-for-byte against golden files by the golden-output tests.
 
 ## License
 

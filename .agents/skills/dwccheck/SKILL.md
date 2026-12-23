@@ -1,6 +1,6 @@
 ---
 name: dwccheck
-description: Check a Darwin Core occurrence file (CSV or TSV) locally before uploading it to GBIF, using GBIF's own flag names. Use when asked to validate a Darwin Core or GBIF occurrence dataset, pre-check an occurrence file before upload, or find what GBIF would flag — for example "check this occurrence file before I upload to GBIF", "what would GBIF flag in this dataset", or "validate my Darwin Core CSV". Checks required terms, controlled vocabularies, dates, coordinates, duplicate occurrenceIDs, and country versus countryCode agreement — the subset of GBIF's checks that can be decided from the file alone. Not for ham-radio ADIF logs (that is adifcheck) or iCalendar (.ics) files (that is icslint).
+description: Check a Darwin Core occurrence file (CSV or TSV) or Darwin Core Archive (.zip) locally before uploading it to GBIF, using GBIF's own flag names. Use when asked to validate a Darwin Core or GBIF occurrence dataset, pre-check an occurrence file before upload, or find what GBIF would flag — for example "check this occurrence file before I upload to GBIF", "what would GBIF flag in this dataset", or "validate my Darwin Core CSV". Checks required terms, controlled vocabularies, dates, coordinates, duplicate occurrenceIDs, and country versus countryCode agreement — the subset of GBIF's checks that can be decided from the file alone. Not for ham-radio ADIF logs (that is adifcheck) or iCalendar (.ics) files (that is icslint).
 license: MIT
 compatibility: Requires Python 3.10+. No dependencies (standard library only) and runs fully offline; network is needed only to install.
 ---
@@ -9,7 +9,7 @@ compatibility: Requires Python 3.10+. No dependencies (standard library only) an
 
 ## What this tool does
 
-dwccheck runs the file-decidable subset of GBIF's occurrence checks on a single Darwin Core CSV or TSV file, locally: required and recommended terms present, headers spelled as real Darwin Core terms, controlled vocabularies, date sanity and format, coordinate sanity, duplicate occurrenceIDs, and whether `country` and `countryCode` agree. Every per-record finding is reported under the same flag GBIF itself would use (for example `COORDINATE_INVALID`, `ZERO_COORDINATE`, `BASIS_OF_RECORD_INVALID`, `COUNTRY_MISMATCH`), with the row and term, so the file can be fixed before the real GBIF validator ever sees it. It only reads the file; it never uploads or changes anything.
+dwccheck runs the file-decidable subset of GBIF's occurrence checks on a single Darwin Core CSV or TSV file — or on the core occurrence file of a Darwin Core Archive (.zip with `meta.xml`), which it unpacks in memory — locally: required and recommended terms present, headers spelled as real Darwin Core terms, controlled vocabularies, date sanity and format, coordinate sanity, duplicate occurrenceIDs, and whether `country` and `countryCode` agree. Every per-record finding is reported under the same flag GBIF itself would use (for example `COORDINATE_INVALID`, `ZERO_COORDINATE`, `BASIS_OF_RECORD_INVALID`, `COUNTRY_MISMATCH`), with the row and term, so the file can be fixed before the real GBIF validator ever sees it. It only reads the file; it never uploads or changes anything.
 
 ## Install
 
@@ -25,6 +25,12 @@ Check one occurrence file:
 
 ```bash
 dwccheck check occurrences.csv
+```
+
+A Darwin Core Archive is checked the same way — its core occurrence file is read from the zip, and the report names it on an `archive core:` line:
+
+```bash
+dwccheck check dataset.zip
 ```
 
 The same findings in machine-readable form come from `--format json` or `--format csv` (one finding per object or row: row, flag, severity, term, value, message). A `.txt` input has its delimiter sniffed from its first line. To see every flag the tool can emit, with GBIF's definition of each:
@@ -46,5 +52,5 @@ Findings print one per line: `row N: FLAG [term] — message` for record problem
 - No border or gazetteer checks: coordinates are never compared against any map, coastline or country boundary, so GBIF's `COUNTRY_COORDINATE_MISMATCH` and its negated-coordinate flags are not produced. Swapped coordinates are only flagged for the one signature decidable from the file alone (latitude outside ±90 that becomes valid when the pair is swapped); an in-range swapped pair cannot be told from a genuine record and is not claimed.
 - No taxon matching: whether `scientificName` matches GBIF's taxonomic backbone needs GBIF's server. Offline, a name is only checked for being present.
 - The bundled ISO country table answers one question only — do `country` and `countryCode` in the same row name the same country? An unusual but legitimate country-name spelling can still be flagged `COUNTRY_INVALID`; the code column is what GBIF keys on.
-- One file, not an archive: Darwin Core Archives (zip with `meta.xml`) and multi-file datasets are not unpacked in this version.
+- Archives: the core file only. A Darwin Core Archive's extension files are listed in the report but not checked — they are not occurrence records. An archive whose core is not occurrence data is refused with a plain error, and Darwin Core Data Package (DwC-DP) datasets are not supported (they use a JSON descriptor, not `meta.xml`).
 - Footprint geometry is not judged: `footprintWKT` is checked for being interpretable WKT, but whether it contains the record's coordinates (`FOOTPRINT_WKT_MISMATCH`) is not attempted. Geological-context terms and DNA-sequence terms are not checked. Terms with no GBIF occurrence flag (for example `sex`, `lifeStage`) are not vocabulary-checked rather than checked under an invented flag, and a coordinate uncertainty of exactly 0 is not flagged.

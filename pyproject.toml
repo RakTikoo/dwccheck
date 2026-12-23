@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dwccheck"
-version = "0.1.0"
+version = "0.2.0"
 description = "Pre-flight check a Darwin Core occurrence file (CSV/TSV) locally before upload to GBIF, using GBIF's own issue flags."
 readme = "README.md"
 requires-python = ">=3.10"

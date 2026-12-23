@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Measured results — dwccheck by RakTikoo</title>
-<meta name="description" content="dwccheck's own numbers, verified from the repository on 2026-12-17: 43 flags (37 of GBIF's OccurrenceIssue flags plus 6 file-level codes of its own), 79 tests passing, and a generated corpus covering all 249 countries in its bundled table pinned at zero findings.">
+<meta name="description" content="dwccheck's own numbers, verified from the repository on 2026-12-22: 43 flags (37 of GBIF's OccurrenceIssue flags plus 6 file-level codes of its own), 94 tests passing, and a generated corpus covering all 249 countries in its bundled table pinned at zero findings.">
 <style>
   body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
   h1 { font-size: 1.7rem; line-height: 1.25; }
@@ -24,8 +24,8 @@
 
 <p>These are dwccheck's own numbers, taken from the
 <a href="https://github.com/RakTikoo/dwccheck">repository</a> and
-re-verified by running its test suite on 2026-12-17 (dwccheck
-0.1.0). There is no labelled corpus of real-world datasets with
+re-verified by running its test suite on 2026-12-22 (dwccheck
+0.2.0). There is no labelled corpus of real-world datasets with
 known GBIF validator outcomes that this page could honestly report
 against, so what is published is the flag set and the fixtures that
 pin it.</p>
@@ -54,16 +54,18 @@ of it.</p>
 <h2>The test suite</h2>
 
 <pre><code>$ python3 run_tests.py
-Ran 79 tests — OK</code></pre>
+Ran 94 tests — OK</code></pre>
 
-<p>The 79 tests (stdlib <code>unittest</code>, no dependencies)
+<p>The 94 tests (stdlib <code>unittest</code>, no dependencies)
 cover: every check on valid and invalid values, including the
 adversarial cases — non-existent dates, swapped coordinates,
 duplicate IDs, vocabulary near-misses, a valid in-range pair that
 must <em>not</em> be called swapped, and <code>eventID</code> repeats
 that must <em>not</em> be called duplicates; file problems (missing
 file, empty file, header-only, ragged rows, BOM + CRLF, TSV) all
-failing with clean one-line errors, never tracebacks; a generated
+failing with clean one-line errors, never tracebacks; hand-built
+Darwin Core Archives checked against the same findings as the plain
+files, and malformed archives failing just as cleanly; a generated
 valid corpus cycling all 249 countries in the bundled table, pinned
 at zero errors and zero warnings; and the two shipped examples,
 whose outputs are pinned byte-for-byte against golden files.</p>

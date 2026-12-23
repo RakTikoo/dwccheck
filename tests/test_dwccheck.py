@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -804,6 +805,223 @@ class TestCli(TempDirCase):
                if f.flag == "BASIS_OF_RECORD_INVALID"]
         self.assertEqual(len(bad), 1)
         self.assertEqual(bad[0].row, 4)
+
+
+# ---------------------------------------------------------------------------
+# Darwin Core Archives (.zip with meta.xml)
+# ---------------------------------------------------------------------------
+
+def meta_xml(core_name="occurrence.txt", header=None, delimiter="\\t",
+             enclosed="", ignore=1,
+             row_type="http://rs.tdwg.org/dwc/terms/Occurrence",
+             extensions=()):
+    """A small hand-written meta.xml in the shape GBIF publishers ship:
+    control characters as backslash escapes, terms as full URIs."""
+    fields = ""
+    if header:
+        fields = "\n".join(
+            f'    <field index="{i + 1}" '
+            f'term="http://rs.tdwg.org/dwc/terms/{h}"/>'
+            for i, h in enumerate(header))
+    ext = ""
+    for ext_name, ext_type in extensions:
+        ext += f"""
+  <extension encoding="UTF-8" fieldsTerminatedBy="\\t"
+             fieldsEnclosedBy="" ignoreHeaderLines="1"
+             rowType="{ext_type}">
+    <files>
+      <location>{ext_name}</location>
+    </files>
+    <coreid index="0"/>
+  </extension>"""
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<archive xmlns="http://rs.tdwg.org/dwc/text/">
+  <core encoding="UTF-8" linesTerminatedBy="\\n"
+        fieldsTerminatedBy="{delimiter}" fieldsEnclosedBy="{enclosed}"
+        ignoreHeaderLines="{ignore}" rowType="{row_type}">
+    <files>
+      <location>{core_name}</location>
+    </files>
+    <id index="0"/>
+{fields}
+  </core>{ext}
+</archive>
+"""
+
+
+def write_archive(tmpdir, members, name="dataset.zip"):
+    path = Path(tmpdir) / name
+    with zipfile.ZipFile(path, "w") as zf:
+        for member, text in members.items():
+            zf.writestr(member, text)
+    return path
+
+
+def core_text(rows, header=None, delimiter="\t"):
+    header = header if header is not None else BASE_HEADER
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=header, delimiter=delimiter,
+                            extrasaction="ignore", lineterminator="\n")
+    writer.writeheader()
+    for row in rows:
+        writer.writerow(row)
+    return buf.getvalue()
+
+
+class TestArchive(TempDirCase):
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def clean_archive(self, **meta_kwargs):
+        meta_kwargs.setdefault("header", BASE_HEADER)
+        return write_archive(self.tmp, {
+            "meta.xml": meta_xml(**meta_kwargs),
+            "occurrence.txt": core_text([self.row()]),
+        })
+
+    def test_clean_archive_passes(self):
+        result = core.check_file(self.clean_archive())
+        self.assertEqual(result["summary"]["errors"], 0)
+        self.assertEqual(result["summary"]["warnings"], 0)
+        self.assertEqual(result["rows"], 1)
+        self.assertEqual(result["archive"]["core"], "occurrence.txt")
+        self.assertEqual(result["archive"]["extensions"], [])
+
+    def test_archive_findings_match_plain_file(self):
+        rows = [self.row(basisOfRecord="sighting"),
+                self.row(occurrenceID="urn:test:2",
+                         decimalLatitude="95", decimalLongitude="190")]
+        plain = check_rows(self.tmp, rows)
+        archive = core.check_file(write_archive(self.tmp, {
+            "meta.xml": meta_xml(header=BASE_HEADER),
+            "occurrence.txt": core_text(rows),
+        }))
+        self.assertEqual(
+            sorted(f.flag for f in archive["findings"]),
+            sorted(f.flag for f in plain["findings"]))
+        self.assertEqual(archive["summary"], plain["summary"])
+
+    def test_comma_delimited_quoted_core(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(core_name="occurrence.csv",
+                                 header=BASE_HEADER, delimiter=",",
+                                 enclosed="&quot;"),
+            "occurrence.csv": core_text([self.row()], delimiter=","),
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["summary"]["errors"], 0)
+        self.assertEqual(result["archive"]["core"], "occurrence.csv")
+
+    def test_headerless_core_uses_meta_fields(self):
+        values = ["1"] + [BASE_ROW[h] for h in BASE_HEADER]
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(header=BASE_HEADER, ignore=0),
+            "occurrence.txt": "\t".join(values) + "\n",
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["summary"]["errors"], 0)
+        self.assertEqual(result["columns"][0], "id")
+        self.assertEqual(result["columns"][1:], BASE_HEADER)
+
+    def test_extension_listed_but_not_checked(self):
+        # The extension's content is not occurrence data at all; if it
+        # were checked it would produce errors. It must only be listed.
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                extensions=[("multimedia.txt",
+                             "http://rs.gbif.org/terms/1.0/Multimedia")]),
+            "occurrence.txt": core_text([self.row()]),
+            "multimedia.txt": "not,a,real\toccurrence,file\n1,2,3\n",
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["summary"]["errors"], 0)
+        self.assertEqual(result["archive"]["extensions"],
+                         ["multimedia.txt"])
+
+    def test_archive_in_subfolder(self):
+        path = write_archive(self.tmp, {
+            "dataset/meta.xml": meta_xml(header=BASE_HEADER),
+            "dataset/occurrence.txt": core_text([self.row()]),
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["summary"]["errors"], 0)
+
+    def test_not_a_zip_is_clean_error(self):
+        path = Path(self.tmp) / "fake.zip"
+        path.write_text("just text\n", encoding="utf-8")
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("not a readable zip", str(ctx.exception))
+
+    def test_zip_without_meta_xml_is_clean_error(self):
+        path = write_archive(self.tmp, {"occurrence.txt": "a\tb\n1\t2\n"})
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("no meta.xml", str(ctx.exception))
+
+    def test_malformed_meta_xml_is_clean_error(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": "<archive><core>",
+            "occurrence.txt": "a\tb\n1\t2\n",
+        })
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("not well-formed XML", str(ctx.exception))
+
+    def test_meta_without_core_is_clean_error(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": '<?xml version="1.0"?>\n<archive/>\n',
+            "occurrence.txt": "a\tb\n1\t2\n",
+        })
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("no core file", str(ctx.exception))
+
+    def test_core_file_missing_from_archive_is_clean_error(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(header=BASE_HEADER),
+            "other.txt": "a\tb\n1\t2\n",
+        })
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("not in the archive", str(ctx.exception))
+
+    def test_non_occurrence_core_is_clean_error(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                row_type="http://rs.tdwg.org/dwc/terms/Event"),
+            "occurrence.txt": core_text([self.row()]),
+        })
+        with self.assertRaises(core.DwcError) as ctx:
+            core.check_file(path)
+        self.assertIn("not occurrences", str(ctx.exception))
+
+    def test_cli_archive_output(self):
+        code, out, _ = self.run_cli(["check", str(self.clean_archive())])
+        self.assertEqual(code, 0)
+        self.assertIn("archive core: occurrence.txt", out)
+        self.assertIn("result: PASS", out)
+
+    def test_cli_archive_json(self):
+        code, out, _ = self.run_cli(
+            ["check", str(self.clean_archive()), "--format", "json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["archive"]["core"], "occurrence.txt")
+
+    def test_cli_bad_archive_is_one_line_error(self):
+        path = Path(self.tmp) / "fake.zip"
+        path.write_text("just text\n", encoding="utf-8")
+        code, _, err = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("error:"))
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(len(err.strip().splitlines()), 1)
 
 
 # ---------------------------------------------------------------------------

@@ -3,7 +3,7 @@ message: "If you use this software, please cite it as below."
 authors:
   - name: RakTikoo
 title: "dwccheck: check a Darwin Core occurrence file locally, before you upload it to GBIF"
-version: 0.1.0
+version: 0.2.0
 date-released: 2026-11-18
 license: MIT
 url: "https://github.com/RakTikoo/dwccheck"

@@ -3,7 +3,9 @@
 Subcommands:
   dwccheck check FILE [--format text|json|csv]
       Pre-flight check a Darwin Core occurrence file (CSV or TSV)
-      before upload to GBIF. Findings are printed with GBIF's own
+      or a Darwin Core Archive (.zip with meta.xml — its core
+      occurrence file is checked) before upload to GBIF. Findings
+      are printed with GBIF's own
       flag names (see `dwccheck flags`). Exit code 0 means no errors
       (warnings may still be present); 1 means at least one error was
       found; 2 means the file could not be checked at all.
@@ -27,14 +29,17 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="dwccheck",
         description="Pre-flight check a Darwin Core occurrence file "
-                    "(CSV/TSV) locally, before upload to GBIF. Reports "
+                    "(CSV/TSV, or a Darwin Core Archive .zip) locally, "
+                    "before upload to GBIF. Reports "
                     "the subset of GBIF's occurrence-issue flags that "
                     "can be decided from the file alone. Everything "
                     "runs offline; your file never leaves your machine.")
     sub = parser.add_subparsers(dest="command")
     chk = sub.add_parser(
-        "check", help="check one occurrence file (CSV or TSV)")
-    chk.add_argument("file", help="the occurrence file to check")
+        "check", help="check one occurrence file (CSV or TSV) or a "
+                      "Darwin Core Archive (.zip)")
+    chk.add_argument("file", help="the occurrence file or archive "
+                                  "to check")
     chk.add_argument("--format", default="text",
                      choices=("text", "json", "csv"),
                      help="report format (default: text)")
@@ -49,6 +54,13 @@ def _format_text(result):
     summary = result["summary"]
     lines = []
     lines.append(f"file: {result['file']}")
+    if "archive" in result:
+        info = result["archive"]
+        lines.append(f"archive core: {info['core']} "
+                     "(Darwin Core Archive)")
+        if info["extensions"]:
+            lines.append("archive extensions (not checked): "
+                         + ", ".join(info["extensions"]))
     lines.append(f"rows checked: {result['rows']} data rows, "
                  f"{len(result['columns'])} columns")
     if findings:
@@ -72,6 +84,8 @@ def _format_json(result):
     payload = {
         "file": result["file"],
         "rows": result["rows"],
+        **({"archive": result["archive"]} if "archive" in result
+           else {}),
         "columns": result["columns"],
         "findings": [f.as_dict() for f in result["findings"]],
         "summary": result["summary"],

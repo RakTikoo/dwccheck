@@ -39,7 +39,9 @@ import difflib
 import io
 import re
 import unicodedata
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from .countries_data import COUNTRIES, COUNTRY_CONTINENT
 from .terms_data import DWC_TERMS
@@ -497,6 +499,54 @@ def _sniff_delimiter(text, path):
     return best if counts[best] else ","
 
 
+def _parse_delimited(text, label, delimiter, quotechar='"',
+                     quoting=csv.QUOTE_MINIMAL, fieldnames=None,
+                     skip_lines=0):
+    """Parse delimited text into (fieldnames, rows), where rows are
+    dicts keyed by the exact header plus a '__row__' entry holding the
+    physical line number the record ends on. `label` names the source
+    in error messages (a file path, or 'archive.zip: member.txt').
+    When fieldnames is None, the first line after skip_lines skipped
+    lines is the header; otherwise the given names are used and every
+    line is data. Raises DwcError with a one-line message on any
+    structural problem."""
+    stream = io.StringIO(text)
+    for _ in range(skip_lines):
+        if stream.readline() == "":
+            break
+    try:
+        reader = csv.DictReader(stream, delimiter=delimiter,
+                                quotechar=quotechar, quoting=quoting,
+                                fieldnames=fieldnames)
+        names = reader.fieldnames
+        rows = []
+        for raw in reader:
+            # reader.line_num is the physical line the record ends on
+            # (a quoted field may embed newlines), so findings point at
+            # real file lines, not record counts. (Review fix.)
+            raw["__row__"] = reader.line_num + skip_lines
+            rows.append(raw)
+    except Exception as exc:
+        raise DwcError(f"could not parse {label} as a delimited file: "
+                       f"{exc}")
+    if not names:
+        raise DwcError(f"{label} has no header row.")
+    # csv gives None for a blank header cell and restkey for extra cells.
+    if any(f is None or str(f).strip() == "" for f in names):
+        raise DwcError(f"{label} has an empty column header; every column "
+                       "must be named with a Darwin Core term.")
+    if not rows:
+        raise DwcError(f"{label} contains no data rows.")
+    for row in rows:
+        if None in row:
+            extra = row.pop(None)
+            raise DwcError(
+                f"row {row['__row__']} has {len(extra)} more value(s) "
+                f"than the header has columns ({extra[0]!r}...); check "
+                "the delimiter and quoting.")
+    return names, rows
+
+
 def read_occurrence_file(path):
     """Read a CSV/TSV occurrence file. Returns (fieldnames, rows) where
     rows are dicts keyed by the exact header, plus a 'row' (line number)
@@ -514,34 +564,211 @@ def read_occurrence_file(path):
     except Exception as exc:
         raise DwcError(f"could not read {path}: {exc}")
     delimiter = _sniff_delimiter(text, path)
+    return _parse_delimited(text, str(path), delimiter)
+
+
+# ---------------------------------------------------------------------------
+# Darwin Core Archives (zip with meta.xml)
+# ---------------------------------------------------------------------------
+
+def _meta_unescape(value):
+    """meta.xml writes control characters as backslash escapes
+    (\\t for tab, \\n, \\r); turn them back into the real characters.
+    XML character references (&#9;) are already decoded by the XML
+    parser before this runs."""
+    out = []
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "\\" and i + 1 < len(value) and value[i + 1] in "tnr\\":
+            out.append({"t": "\t", "n": "\n", "r": "\r",
+                        "\\": "\\"}[value[i + 1]])
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def _local_name(tag):
+    """An XML tag without its namespace ('{ns}core' -> 'core')."""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _meta_children(elem, name):
+    return [c for c in elem if _local_name(c.tag) == name]
+
+
+def _meta_first(elem, name):
+    for child in elem:
+        if _local_name(child.tag) == name:
+            return child
+    return None
+
+
+def _term_short_name(term_uri):
+    """'http://rs.tdwg.org/dwc/terms/occurrenceID' -> 'occurrenceID'."""
+    return term_uri.strip().rstrip("/").rsplit("/", 1)[-1].rsplit("#", 1)[-1]
+
+
+def _core_fieldnames_from_meta(core):
+    """Column names for a headerless core file (ignoreHeaderLines=0),
+    ordered by the index attributes of the <id> and <field> elements.
+    Returns None when the metadata does not describe every column."""
+    columns = []
+    id_elem = _meta_first(core, "id")
+    if id_elem is not None and id_elem.get("index") is not None:
+        try:
+            columns.append((int(id_elem.get("index")), "id"))
+        except ValueError:
+            return None
+    for field in _meta_children(core, "field"):
+        index, term = field.get("index"), field.get("term")
+        if index is None or not term:
+            return None
+        try:
+            columns.append((int(index), _term_short_name(term)))
+        except ValueError:
+            return None
+    if not columns:
+        return None
+    columns.sort(key=lambda pair: pair[0])
+    return [name for _index, name in columns]
+
+
+def _resolve_member(names, base, location):
+    """Find the zip member a meta.xml location refers to. Locations
+    are relative to the folder holding meta.xml; fall back to a unique
+    path-suffix match for archives that nest their files."""
+    nameset = set(names)
+    for candidate in (base + location, location):
+        if candidate in nameset:
+            return candidate
+    suffix = "/" + location
+    matches = [n for n in names if n.endswith(suffix)]
+    return matches[0] if len(matches) == 1 else None
+
+
+def read_dwca(path):
+    """Read a Darwin Core Archive (.zip with meta.xml). Returns
+    (fieldnames, rows, info), where info is {"core": <location>,
+    "extensions": [<location>, ...]}. The core occurrence file is
+    parsed with the dialect meta.xml declares (delimiter, quoting,
+    encoding, header lines); extension files are listed in info but
+    not read — they are not occurrence records. Raises DwcError with
+    a one-line message on any archive problem."""
+    path = Path(path)
     try:
-        reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
-        fieldnames = reader.fieldnames
-        rows = []
-        for raw in reader:
-            # reader.line_num is the physical line the record ends on
-            # (a quoted field may embed newlines), so findings point at
-            # real file lines, not record counts. (Review fix.)
-            raw["__row__"] = reader.line_num
-            rows.append(raw)
-    except Exception as exc:
-        raise DwcError(f"could not parse {path} as a delimited file: {exc}")
-    if not fieldnames:
-        raise DwcError(f"{path} has no header row.")
-    # csv gives None for a blank header cell and restkey for extra cells.
-    if any(f is None or str(f).strip() == "" for f in fieldnames):
-        raise DwcError(f"{path} has an empty column header; every column "
-                       "must be named with a Darwin Core term.")
-    if not rows:
-        raise DwcError(f"{path} contains no data rows.")
-    for row in rows:
-        if None in row:
-            extra = row.pop(None)
+        archive = zipfile.ZipFile(path)
+    except Exception:
+        raise DwcError(f"{path} is not a readable zip archive; a Darwin "
+                       "Core Archive is a .zip file containing meta.xml.")
+    with archive:
+        names = archive.namelist()
+        meta_name = None
+        for candidate in names:
+            if (candidate == "meta.xml"
+                    or candidate.endswith("/meta.xml")):
+                if meta_name is None or len(candidate) < len(meta_name):
+                    meta_name = candidate
+        if meta_name is None:
+            raise DwcError(f"{path} has no meta.xml; it is not a Darwin "
+                           "Core Archive.")
+        base = meta_name[:-len("meta.xml")]
+        try:
+            meta_bytes = archive.read(meta_name)
+        except Exception as exc:
+            raise DwcError(f"could not read meta.xml in {path}: {exc}")
+        try:
+            root = ElementTree.fromstring(meta_bytes)
+        except Exception:
+            raise DwcError(f"{path}: meta.xml is not well-formed XML.")
+        if _local_name(root.tag) != "archive":
+            raise DwcError(f"{path}: meta.xml does not describe a Darwin "
+                           "Core Archive (no <archive> root element).")
+        core = _meta_first(root, "core")
+        if core is None:
+            raise DwcError(f"{path}: meta.xml describes no core file.")
+        row_type = (core.get("rowType") or "").strip()
+        core_kind = _term_short_name(row_type) if row_type else ""
+        if core_kind and core_kind.lower() != "occurrence":
             raise DwcError(
-                f"row {row['__row__']} has {len(extra)} more value(s) "
-                f"than the header has columns ({extra[0]!r}...); check "
-                "the delimiter and quoting.")
-    return fieldnames, rows
+                f"{path}: the archive core holds {core_kind} data, not "
+                "occurrences; dwccheck checks occurrence archives (a "
+                "core with rowType .../terms/Occurrence).")
+        files_elem = _meta_first(core, "files")
+        location = None
+        if files_elem is not None:
+            loc_elem = _meta_first(files_elem, "location")
+            if loc_elem is not None and loc_elem.text:
+                location = loc_elem.text.strip()
+        if not location:
+            raise DwcError(f"{path}: meta.xml names no file location "
+                           "for the core.")
+        member = _resolve_member(names, base, location)
+        if member is None:
+            raise DwcError(f"{path}: meta.xml names core file "
+                           f"{location!r}, which is not in the archive.")
+        try:
+            raw = archive.read(member)
+        except Exception as exc:
+            raise DwcError(f"could not read {location} in {path}: {exc}")
+        encoding = (core.get("encoding") or "UTF-8").strip() or "UTF-8"
+        # utf-8-sig decodes plain UTF-8 identically and also tolerates
+        # a BOM, matching read_occurrence_file.
+        codec = ("utf-8-sig" if encoding.replace("_", "-").lower()
+                 in ("utf-8", "utf8") else encoding)
+        try:
+            text = raw.decode(codec)
+        except Exception:
+            raise DwcError(f"{path}: core file {location!r} is not "
+                           f"valid {encoding} text.")
+        delimiter = _meta_unescape(core.get("fieldsTerminatedBy")
+                                   or "\\t")
+        if len(delimiter) != 1:
+            raise DwcError(f"{path}: meta.xml fieldsTerminatedBy "
+                           f"{core.get('fieldsTerminatedBy')!r} is not "
+                           "a single character.")
+        enclosed = core.get("fieldsEnclosedBy")
+        enclosed = '"' if enclosed is None else _meta_unescape(enclosed)
+        if enclosed == "":
+            quotechar, quoting = '"', csv.QUOTE_NONE
+        elif len(enclosed) == 1:
+            quotechar, quoting = enclosed, csv.QUOTE_MINIMAL
+        else:
+            raise DwcError(f"{path}: meta.xml fieldsEnclosedBy "
+                           f"{core.get('fieldsEnclosedBy')!r} is not a "
+                           "single character.")
+        try:
+            ignore = int(core.get("ignoreHeaderLines") or 1)
+        except ValueError:
+            raise DwcError(f"{path}: meta.xml ignoreHeaderLines "
+                           f"{core.get('ignoreHeaderLines')!r} is not "
+                           "a number.")
+        label = f"{path}: {location}"
+        if ignore >= 1:
+            fieldnames, rows = _parse_delimited(
+                text, label, delimiter, quotechar=quotechar,
+                quoting=quoting, skip_lines=ignore - 1)
+        else:
+            meta_names = _core_fieldnames_from_meta(core)
+            if meta_names is None:
+                raise DwcError(
+                    f"{path}: meta.xml does not list the core fields, "
+                    "and the core file has no header row "
+                    "(ignoreHeaderLines=0).")
+            fieldnames, rows = _parse_delimited(
+                text, label, delimiter, quotechar=quotechar,
+                quoting=quoting, fieldnames=meta_names)
+        extensions = []
+        for ext in _meta_children(root, "extension"):
+            ext_files = _meta_first(ext, "files")
+            if ext_files is not None:
+                for loc_elem in _meta_children(ext_files, "location"):
+                    if loc_elem.text and loc_elem.text.strip():
+                        extensions.append(loc_elem.text.strip())
+        info = {"core": location, "extensions": extensions}
+        return fieldnames, rows, info
 
 
 # ---------------------------------------------------------------------------
@@ -1248,10 +1475,37 @@ def _check_min_max(row, rowno, min_term, max_term, non_numeric_flag,
 # ---------------------------------------------------------------------------
 
 def check_file(path):
-    """Check one occurrence file. Returns a dict with keys:
+    """Check one occurrence file — a CSV/TSV file, or a Darwin Core
+    Archive (.zip with meta.xml), whose core occurrence file is
+    checked instead. Returns a dict with keys:
     file, rows, columns, findings (list of Finding), summary
-    {errors, warnings, flags: {flag: count}}."""
+    {errors, warnings, flags: {flag: count}}. Archive results also
+    carry an 'archive' key: {"core": location, "extensions": [...]}."""
+    probe = Path(path)
+    if probe.is_file() and (probe.suffix.lower() == ".zip"
+                            or zipfile.is_zipfile(probe)):
+        return check_archive(probe)
     fieldnames, rows = read_occurrence_file(path)
+    result = _run_checks(fieldnames, rows)
+    result["file"] = str(path)
+    return result
+
+
+def check_archive(path):
+    """Check the core occurrence file of a Darwin Core Archive.
+    Extension files are reported in result['archive'] but not
+    checked — they are not occurrence records."""
+    fieldnames, rows, info = read_dwca(path)
+    result = _run_checks(fieldnames, rows)
+    result["file"] = str(path)
+    result["archive"] = info
+    return result
+
+
+def _run_checks(fieldnames, rows):
+    """Header and row checks over a parsed occurrence file. Returns
+    the result dict minus the 'file' (and 'archive') keys, which the
+    callers fill in."""
     findings = []
 
     # --- header checks ---------------------------------------------------
@@ -1310,7 +1564,6 @@ def check_file(path):
     for f in findings:
         flag_counts[f.flag] = flag_counts.get(f.flag, 0) + 1
     return {
-        "file": str(path),
         "rows": len(rows),
         "columns": list(fieldnames),
         "findings": findings,

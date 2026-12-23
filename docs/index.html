@@ -110,7 +110,7 @@ Stated plainly, it does <strong>not</strong>:</p>
 <ul>
   <li><strong>Compare coordinates against any map.</strong> GBIF's <code>COUNTRY_COORDINATE_MISMATCH</code> — "your coordinates fall outside the country you named" — needs real map data. dwccheck does not have it and does not fake it; the same goes for negated-coordinate detection, which needs to know where a record <em>should</em> be.</li>
   <li><strong>Match taxa.</strong> Whether a <code>scientificName</code> matches GBIF's taxonomic backbone needs the backbone on a server. Offline, a name is only checked for being present.</li>
-  <li><strong>Unpack archives.</strong> It checks a single CSV/TSV occurrence file. Darwin Core Archives (a zip with <code>meta.xml</code>) and multi-file datasets are not unpacked in this version.</li>
+  <li><strong>Check archive extensions.</strong> A Darwin Core Archive (a zip with <code>meta.xml</code>) is unpacked in memory and its core occurrence file is checked; the extension files are listed but not checked, because they are not occurrence records. Darwin Core Data Package (DwC-DP) datasets are not supported.</li>
   <li><strong>Judge footprint geometry.</strong> <code>footprintWKT</code> is checked for being interpretable WKT, not for actually containing the record's coordinates.</li>
 </ul>
 
