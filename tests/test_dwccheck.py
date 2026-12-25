@@ -588,6 +588,50 @@ class TestCountry(TempDirCase):
             footprintWKT="POLYGON ((2.0 48.0, 3.0 48.0")], header=header)
         self.assertIn("FOOTPRINT_WKT_INVALID", flags_of(truncated, row=2))
 
+    def test_footprint_wkt_shape_rules(self):
+        header = BASE_HEADER + ["footprintWKT"]
+        valid = [
+            "POLYGON ((2 48, 3 48, 3 49, 2 48))",
+            "POLYGON ((2 48, 3 48, 3 49, 2 49, 2 48))",
+            "POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0), "
+            "(2 2, 4 2, 4 4, 2 4, 2 2))",
+            "POLYGON EMPTY",
+            "POINT (2 48)",
+            "POINT Z (2 48 5)",
+            "LINESTRING (2 48, 3 49)",
+            "LINESTRING ZM (2 48 5 1, 3 49 6 2)",
+            "MULTIPOINT (2 48, 3 49)",
+            "MULTIPOINT ((2 48), (3 49))",
+            "MULTILINESTRING ((2 48, 3 49), (4 50, 5 51))",
+            "MULTIPOLYGON (((2 48, 3 48, 3 49, 2 48)))",
+            "GEOMETRYCOLLECTION (POINT (2 48), "
+            "LINESTRING (2 48, 3 49))",
+            "SRID=4326;POLYGON ((2 48, 3 48, 3 49, 2 48))",
+        ]
+        for value in valid:
+            result = check_rows(self.tmp, [self.row(footprintWKT=value)],
+                                header=header)
+            self.assertNotIn("FOOTPRINT_WKT_INVALID",
+                             flags_of(result, row=2), value)
+        invalid = [
+            "POLYGON ((2 48, 3 48, 3 49, 2 49))",
+            "POLYGON ((2 48, 3 48, 2 48))",
+            "POLYGON ((2 48, 3 48, 3 49, 2))",
+            "POINT (2 48, 3 49)",          # two coordinate pairs
+            "POINT (2)",                   # lone longitude
+            "LINESTRING (2 48)",
+            "LINESTRING (2 48, 3)",
+            "MULTIPOINT (2 48, 3)",
+            "MULTILINESTRING ((2 48, 3 49), (4 50))",
+            "MULTIPOLYGON (((2 48, 3 48, 3 49, 2 49)))",
+            "GEOMETRYCOLLECTION (POINT (2 48, 3 49))",
+        ]
+        for value in invalid:
+            result = check_rows(self.tmp, [self.row(footprintWKT=value)],
+                                header=header)
+            self.assertIn("FOOTPRINT_WKT_INVALID",
+                          flags_of(result, row=2), value)
+
     def test_verbatim_imperial_units(self):
         header = BASE_HEADER + ["verbatimDepth", "verbatimElevation"]
         result = check_rows(self.tmp, [self.row(
