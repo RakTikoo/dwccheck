@@ -1070,42 +1070,186 @@ def _is_absolute_uri(value):
 
 _WKT_TYPES = ("POINT", "LINESTRING", "POLYGON", "MULTIPOINT",
               "MULTILINESTRING", "MULTIPOLYGON", "GEOMETRYCOLLECTION")
-_WKT_HEAD_RE = re.compile(
-    r"^(?:SRID=\d+\s*;\s*)?(" + "|".join(_WKT_TYPES) + r")\b",
-    re.IGNORECASE)
+_WKT_TYPE_TOKEN_RE = re.compile(
+    r"\s*(" + "|".join(_WKT_TYPES) + r")\b", re.IGNORECASE)
+_WKT_DIM_RE = re.compile(r"\s*(?:ZM|Z|M)\b", re.IGNORECASE)
+_WKT_EMPTY_RE = re.compile(r"\s*EMPTY\b", re.IGNORECASE)
+_WKT_SRID_RE = re.compile(r"^SRID=\d+\s*;\s*", re.IGNORECASE)
+
+
+def _wkt_skip_ws(text, pos):
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _wkt_parse_group(text, pos):
+    """Parse a parenthesised group into a list of items: numbers str,
+    nested groups (lists) and nested geometries (type, items) tuples."""
+    pos += 1  # skip '('
+    items = []
+    while True:
+        pos = _wkt_skip_ws(text, pos)
+        if pos >= len(text):
+            raise ValueError("unbalanced parentheses")
+        if text[pos] == "(":
+            inner, pos = _wkt_parse_group(text, pos)
+            items.append(inner)
+        elif _WKT_TYPE_TOKEN_RE.match(text, pos):
+            node, pos = _wkt_parse_geometry(text, pos)
+            items.append(node)
+        else:
+            end = pos
+            while end < len(text) and text[end] not in ",)":
+                end += 1
+            items.append(text[pos:end].strip())
+            pos = end
+        pos = _wkt_skip_ws(text, pos)
+        if pos < len(text) and text[pos] == ",":
+            pos += 1
+            continue
+        if pos < len(text) and text[pos] == ")":
+            return items, pos + 1
+        raise ValueError("expected ',' or ')'")
+
+
+def _wkt_parse_geometry(text, pos):
+    """Parse one geometry at pos; returns ((TYPE, items), end). items is
+    None for the EMPTY form."""
+    match = _WKT_TYPE_TOKEN_RE.match(text, pos)
+    gtype = match.group(1).upper()
+    pos = _wkt_skip_ws(text, match.end())
+    dim = _WKT_DIM_RE.match(text, pos)
+    if dim:
+        pos = _wkt_skip_ws(text, dim.end())
+    empty = _WKT_EMPTY_RE.match(text, pos)
+    if empty:
+        return (gtype, None), empty.end()
+    if pos >= len(text) or text[pos] != "(":
+        raise ValueError("expected '('")
+    items, pos = _wkt_parse_group(text, pos)
+    return (gtype, items), pos
+
+
+def _wkt_coordinate_pair(text):
+    """A coordinate is at least two numbers separated by whitespace."""
+    tokens = text.split()
+    if len(tokens) < 2:
+        return None
+    numbers = [_parse_number(tok) for tok in tokens]
+    if any(num is None for num in numbers):
+        return None
+    return numbers
+
+
+def _wkt_same_point(first, second):
+    return (abs(first[0] - second[0]) <= 1e-9
+            and abs(first[1] - second[1]) <= 1e-9)
+
+
+def _wkt_coords(items):
+    """Map a list of coordinate strings to parsed pairs, or None."""
+    coords = []
+    for item in items:
+        if not isinstance(item, str):
+            return None
+        coord = _wkt_coordinate_pair(item)
+        if coord is None:
+            return None
+        coords.append(coord)
+    return coords
+
+
+def _wkt_valid_line(items):
+    if len(items) < 2:
+        return False
+    coords = _wkt_coords(items)
+    return coords is not None and len(coords) >= 2
+
+
+def _wkt_valid_ring(items):
+    if not isinstance(items, list) or len(items) < 4:
+        return False
+    coords = _wkt_coords(items)
+    if coords is None or len(coords) < 4:
+        return False
+    return _wkt_same_point(coords[0], coords[-1])
+
+
+def _wkt_valid_polygon(rings):
+    if not isinstance(rings, list) or not rings:
+        return False
+    return all(_wkt_valid_ring(ring) for ring in rings)
+
+
+def _wkt_valid_multipoint(items):
+    if not items:
+        return False
+    for item in items:
+        if isinstance(item, list):
+            if len(item) != 1:
+                return False
+            item = item[0]
+        if not isinstance(item, str):
+            return False
+        if _wkt_coordinate_pair(item) is None:
+            return False
+    return True
+
+
+def _wkt_shape_is_valid(node):
+    """Apply the shape rules that make structurally balanced WKT
+    actually valid: closed polygon rings, minimum coordinate counts,
+    and one coordinate pair for a POINT. Containment of the record's
+    coordinates is a separate, documented limit."""
+    gtype, items = node
+    if items is None:  # EMPTY form
+        return True
+    if gtype == "POINT":
+        if len(items) != 1 or not isinstance(items[0], str):
+            return False
+        return _wkt_coordinate_pair(items[0]) is not None
+    if gtype == "LINESTRING":
+        return _wkt_valid_line(items)
+    if gtype == "POLYGON":
+        return _wkt_valid_polygon(items)
+    if gtype == "MULTIPOINT":
+        return _wkt_valid_multipoint(items)
+    if gtype == "MULTILINESTRING":
+        return bool(items) and all(
+            isinstance(item, list) and _wkt_valid_line(item)
+            for item in items)
+    if gtype == "MULTIPOLYGON":
+        return bool(items) and all(
+            isinstance(item, list) and _wkt_valid_polygon(item)
+            for item in items)
+    if gtype == "GEOMETRYCOLLECTION":
+        return bool(items) and all(
+            isinstance(item, tuple) and _wkt_shape_is_valid(item)
+            for item in items)
+    return False
 
 
 def _wkt_is_plausible(value):
     """Structural Well-Known Text check: a known geometry type (with
     an optional SRID=…; prefix or EMPTY form), balanced parentheses,
-    and nothing inside but numbers, commas, parentheses and nested
-    geometry keywords. Well-formed WKT always passes; free text and
-    truncated values fail. Full geometry semantics (ring closure,
-    point-in-footprint) are NOT judged — see the README limits."""
-    text = value.strip()
-    m = _WKT_HEAD_RE.match(text)
-    if not m:
+    coordinates made of numbers, and the shape rules that make WKT
+    valid (closed polygon rings, at least four points per ring, at
+    least two points per line, exactly one point in a POINT). Well-
+    formed WKT always passes; free text, truncated values and
+    impossible shapes fail. Point-in-footprint is NOT judged — see
+    the README limits."""
+    text = _WKT_SRID_RE.sub("", value.strip())
+    pos = _wkt_skip_ws(text, 0)
+    if not _WKT_TYPE_TOKEN_RE.match(text, pos):
         return False
-    rest = text[m.end():].strip()
-    if rest.upper() == "EMPTY":
-        return True
-    if not (rest.startswith("(") and rest.endswith(")")):
+    try:
+        node, pos = _wkt_parse_geometry(text, pos)
+    except ValueError:
         return False
-    if rest.count("(") != rest.count(")"):
+    if _wkt_skip_ws(text, pos) != len(text):
         return False
-    body = rest
-    for kw in _WKT_TYPES:
-        body = re.sub(kw, " ", body, flags=re.IGNORECASE)
-    body = body.replace("(", " ").replace(")", " ").replace(",", " ")
-    tokens = body.split()
-    if not tokens:
-        return False
-    for tok in tokens:
-        if tok.upper() in ("Z", "M", "ZM"):
-            continue
-        if _parse_number(tok) is None:
-            return False
-    return True
+    return _wkt_shape_is_valid(node)
 
 
 _WKT_CRS_PREFIXES = ("GEOGCS[", "PROJCS[", "GEODCRS[", "GEOGCRS[",
