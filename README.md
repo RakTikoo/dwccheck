@@ -12,8 +12,10 @@ Today, finding out what GBIF thinks of your dataset means uploading it to the GB
 ## Install
 
 ```console
-$ pip install git+https://github.com/RakTikoo/dwccheck
+$ pip install dwccheck
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/dwccheck`
 
 Requires Python ≥ 3.10. **No dependencies** — standard library only. Everything runs offline; your file never leaves your machine.
 

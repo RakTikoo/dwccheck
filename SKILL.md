@@ -14,8 +14,10 @@ dwccheck runs the file-decidable subset of GBIF's occurrence checks on a single 
 ## Install
 
 ```bash
-pip install git+https://github.com/RakTikoo/dwccheck
+pip install dwccheck
 ```
+
+From source: `pip install git+https://github.com/RakTikoo/dwccheck`
 
 This provides the `dwccheck` command.
 
