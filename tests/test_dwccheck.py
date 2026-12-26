@@ -868,7 +868,13 @@ def meta_xml(core_name="occurrence.txt", header=None, delimiter="\\t",
             f'term="http://rs.tdwg.org/dwc/terms/{h}"/>'
             for i, h in enumerate(header))
     ext = ""
-    for ext_name, ext_type in extensions:
+    for entry in extensions:
+        ext_name, ext_type = entry[0], entry[1]
+        ext_fields = entry[2] if len(entry) > 2 else ()
+        ext_field_xml = "".join(
+            f'\n    <field index="{i + 1}" '
+            f'term="http://rs.tdwg.org/dwc/terms/{h}"/>'
+            for i, h in enumerate(ext_fields))
         ext += f"""
   <extension encoding="UTF-8" fieldsTerminatedBy="\\t"
              fieldsEnclosedBy="" ignoreHeaderLines="1"
@@ -876,7 +882,7 @@ def meta_xml(core_name="occurrence.txt", header=None, delimiter="\\t",
     <files>
       <location>{ext_name}</location>
     </files>
-    <coreid index="0"/>
+    <coreid index="0"/>{ext_field_xml}
   </extension>"""
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <archive xmlns="http://rs.tdwg.org/dwc/text/">
@@ -985,6 +991,186 @@ class TestArchive(TempDirCase):
         self.assertEqual(result["summary"]["errors"], 0)
         self.assertEqual(result["archive"]["extensions"],
                          ["multimedia.txt"])
+
+    def extension_archive(self, ext_text, ext_fields,
+                          row_type="http://rs.tdwg.org/dwc/terms/MeasurementOrFact",
+                          core_rows=None, ext_name="measurements.txt"):
+        rows = core_rows if core_rows is not None else [self.row()]
+        return write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                extensions=[(ext_name, row_type, ext_fields)]),
+            "occurrence.txt": core_text(rows),
+            ext_name: ext_text,
+        })
+
+    def test_clean_archive_with_clean_extension_passes(self):
+        ext_text = ("occurrenceID\teventDate\tmeasurementValue\n"
+                    "urn:test:1\t2019-05-14\t12.5\n"
+                    "urn:test:1\t2020-01-02\t13.0\n")
+        path = self.extension_archive(
+            ext_text, ["occurrenceID", "eventDate", "measurementValue"])
+        result = core.check_file(path)
+        self.assertEqual(result["summary"]["errors"], 0)
+        self.assertEqual(result["summary"]["warnings"], 0)
+        self.assertEqual(result["archive"]["extensions"],
+                         ["measurements.txt"])
+        self.assertEqual(result["archive"]["checked_extensions"],
+                         ["measurements.txt"])
+        self.assertEqual(result["archive"]["extension_details"][0]["rows"], 2)
+        code, out, _ = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 0)
+        self.assertIn("archive extensions checked: measurements.txt", out)
+        self.assertIn(f"file: {path} → measurements.txt", out)
+        self.assertIn("result: PASS", out)
+
+    def test_extension_problem_reported_and_names_file(self):
+        ext_text = ("occurrenceID\teventDate\tmeasurementValue\n"
+                    "urn:test:1\t2019-05-14\t12.5\n"
+                    "urn:test:1\tnot-a-date\t13.0\n")
+        path = self.extension_archive(
+            ext_text, ["occurrenceID", "eventDate", "measurementValue"])
+        result = core.check_file(path)
+        self.assertEqual(
+            [(f.row, f.flag, f.source) for f in result["findings"]],
+            [(3, "RECORDED_DATE_INVALID", "measurements.txt")])
+        self.assertEqual(result["summary"]["errors"], 1)
+        self.assertEqual(result["summary"]["warnings"], 0)
+        self.assertEqual(
+            [f for f in result["findings"] if not f.source], [])
+        code, out, _ = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"file: {path} → measurements.txt", out)
+        self.assertIn("row 3: RECORDED_DATE_INVALID [eventDate]", out)
+        self.assertIn("result: FAIL", out)
+
+    def test_worked_example_clean_example_core_and_measurements(self):
+        core_csv = (Path(__file__).resolve().parent.parent
+                    / "examples" / "occurrences_clean.csv").read_text(
+                        encoding="utf-8")
+        ext_text = ("occurrenceID\teventDate\tmeasurementValue\n"
+                    "urn:example:occ:0001\t2019-05-14\t12.5\n"
+                    "urn:example:occ:0001\tbad-date\t13.0\n")
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                core_name="occurrence.csv", header=BASE_HEADER,
+                delimiter=",", enclosed="&quot;",
+                extensions=[(
+                    "measurements.txt",
+                    "http://rs.tdwg.org/dwc/terms/MeasurementOrFact",
+                    ["occurrenceID", "eventDate", "measurementValue"])]),
+            "occurrence.csv": core_csv,
+            "measurements.txt": ext_text,
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["rows"], 6)
+        self.assertEqual([f for f in result["findings"] if not f.source], [])
+        self.assertEqual(
+            [(f.row, f.flag, f.source) for f in result["findings"]],
+            [(3, "RECORDED_DATE_INVALID", "measurements.txt")])
+        code, out, _ = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 1)
+        self.assertIn("archive extensions checked: measurements.txt", out)
+        self.assertIn(f"file: {path} → measurements.txt", out)
+
+    def test_missing_extension_is_one_error_and_core_still_checked(self):
+        row = self.row(basisOfRecord="sighting")
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                extensions=[(
+                    "measurements.txt",
+                    "http://rs.tdwg.org/dwc/terms/MeasurementOrFact",
+                    ["occurrenceID", "eventDate"])]),
+            "occurrence.txt": core_text([row]),
+        })
+        result = core.check_file(path)
+        self.assertEqual(
+            sorted((f.flag, f.source) for f in result["findings"]),
+            [("BASIS_OF_RECORD_INVALID", ""),
+             ("DWCCHECK_EXTENSION_UNREADABLE", "measurements.txt")])
+        missing = [f for f in result["findings"]
+                   if f.flag == "DWCCHECK_EXTENSION_UNREADABLE"][0]
+        self.assertEqual(missing.row, 0)
+        self.assertIn("measurements.txt", missing.message)
+        self.assertEqual(result["archive"]["checked_extensions"], [])
+        code, out, _ = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", out)
+        self.assertIn("DWCCHECK_EXTENSION_UNREADABLE [measurements.txt]", out)
+        self.assertIn("BASIS_OF_RECORD_INVALID", out)
+
+    def test_unreadable_extension_dialect_is_one_error(self):
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                extensions=[(
+                    "measurements.txt",
+                    "http://rs.tdwg.org/dwc/terms/MeasurementOrFact",
+                    ["occurrenceID", "eventDate"])]).replace(
+                        'fieldsTerminatedBy="\\t"\n             '
+                        'fieldsEnclosedBy="" ignoreHeaderLines="1"',
+                        'fieldsTerminatedBy="\\t\\t"\n             '
+                        'fieldsEnclosedBy="" ignoreHeaderLines="1"'),
+            "occurrence.txt": core_text([self.row()]),
+            "measurements.txt": "occurrenceID\teventDate\n",
+        })
+        result = core.check_file(path)
+        self.assertEqual(len(result["findings"]), 1)
+        self.assertEqual(result["findings"][0].flag,
+                         "DWCCHECK_EXTENSION_UNREADABLE")
+        self.assertEqual(result["findings"][0].source, "measurements.txt")
+        self.assertEqual(result["summary"]["errors"], 1)
+        code, out, err = self.run_cli(["check", str(path)])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", out + err)
+        self.assertIn("archive core: occurrence.txt", out)
+
+    def test_extension_duplicate_occurrence_id_is_not_flagged(self):
+        ext_text = ("occurrenceID\teventDate\tmeasurementValue\n"
+                    "urn:test:1\t2019-05-14\t12.5\n"
+                    "urn:test:1\t2020-01-02\t13.0\n")
+        path = self.extension_archive(
+            ext_text, ["occurrenceID", "eventDate", "measurementValue"])
+        result = core.check_file(path)
+        self.assertEqual(result["findings"], [])
+
+    def test_extension_shaped_by_header_when_meta_lists_no_fields(self):
+        ext_text = core_text([self.row(eventDate="bad-date")])
+        path = write_archive(self.tmp, {
+            "meta.xml": meta_xml(
+                header=BASE_HEADER,
+                extensions=[("occ_ext.txt",
+                             "http://example.org/terms/OccurrenceExtra")]),
+            "occurrence.txt": core_text([self.row()]),
+            "occ_ext.txt": ext_text,
+        })
+        result = core.check_file(path)
+        self.assertEqual(result["archive"]["checked_extensions"],
+                         ["occ_ext.txt"])
+        self.assertEqual(
+            [(f.flag, f.source) for f in result["findings"]],
+            [("RECORDED_DATE_INVALID", "occ_ext.txt")])
+
+    def test_archive_extension_json_and_csv_name_source(self):
+        ext_text = ("occurrenceID\teventDate\n"
+                    "urn:test:1\tnot-a-date\n")
+        path = self.extension_archive(
+            ext_text, ["occurrenceID", "eventDate"])
+        code, out, _ = self.run_cli(
+            ["check", str(path), "--format", "json"])
+        self.assertEqual(code, 1)
+        payload = json.loads(out)
+        self.assertEqual(payload["archive"]["checked_extensions"],
+                         ["measurements.txt"])
+        self.assertEqual(payload["findings"][0]["source"],
+                         "measurements.txt")
+        code, out, _ = self.run_cli(
+            ["check", str(path), "--format", "csv"])
+        self.assertEqual(code, 1)
+        rows = list(csv.reader(io.StringIO(out)))
+        self.assertEqual(rows[0][-1], "source")
+        self.assertEqual(rows[1][-1], "measurements.txt")
 
     def test_archive_in_subfolder(self):
         path = write_archive(self.tmp, {
