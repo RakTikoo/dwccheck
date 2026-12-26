@@ -1141,7 +1141,7 @@ class TestArchive(TempDirCase):
             "meta.xml": meta_xml(
                 header=BASE_HEADER,
                 extensions=[("occ_ext.txt",
-                             "http://example.org/terms/OccurrenceExtra")]),
+                             "http://example.org/terms/ExtraTable")]),
             "occurrence.txt": core_text([self.row()]),
             "occ_ext.txt": ext_text,
         })
