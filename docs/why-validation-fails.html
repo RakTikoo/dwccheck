@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why a Darwin Core Archive fails validation — dwccheck by RakTikoo</title>
+<meta name="description" content="The three groups of reasons a Darwin Core Archive or occurrence file fails GBIF validation: missing or misspelled required terms, values outside the controlled vocabularies, and broken referential integrity — and how to check them locally before upload.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>Why a Darwin Core Archive fails validation</h1>
+
+<p>dwccheck validates Darwin Core Archives (DwC-A) offline: it
+checks required terms, vocabularies and referential integrity, and
+gives a plain verdict. Most validation failures fall into the three
+groups below. All three can be decided from the file alone, before
+the dataset is uploaded anywhere.</p>
+
+<h2>1. Required terms are missing, or headers are not Darwin Core terms</h2>
+
+<p>An occurrence file needs its required terms present, and every
+header spelled as a real Darwin Core term. A missing column, or a
+header that is a near-miss of the real term name, means the data in
+that column is not read as the term at all. In an archive, the same
+class of failure sits in <code>meta.xml</code>: an archive with no
+<code>meta.xml</code>, bad XML, or a core file that the metadata
+names but the zip does not contain does not reach the record checks
+at all.</p>
+
+<h2>2. Values fall outside the controlled vocabularies</h2>
+
+<p>Several Darwin Core terms accept only values from a fixed list,
+and a value outside the list is flagged with GBIF's own flag name:</p>
+
+<table>
+  <tr><th>What is wrong</th><th>Flag</th><th>What it means</th></tr>
+  <tr><td><code>basisOfRecord</code> is "sighting"</td><td><code>BASIS_OF_RECORD_INVALID</code></td><td>Not one of GBIF's 11 BasisOfRecord values.</td></tr>
+  <tr><td><code>eventDate</code> is not a real ISO 8601 date</td><td><code>RECORDED_DATE_INVALID</code></td><td>Bad format, or a date like 2021-02-30 that does not exist.</td></tr>
+  <tr><td>Coordinates are exactly 0, 0</td><td><code>ZERO_COORDINATE</code></td><td>Often a bad null coordinate.</td></tr>
+  <tr><td>Latitude and longitude appear swapped</td><td><code>PRESUMED_SWAPPED_COORDINATE</code></td><td>Latitude outside −90..90 that becomes valid when the pair is swapped.</td></tr>
+  <tr><td><code>country</code> says France, <code>countryCode</code> says US</td><td><code>COUNTRY_MISMATCH</code></td><td>The two columns contradict each other.</td></tr>
+</table>
+
+<h2>3. Referential integrity is broken</h2>
+
+<p>Identifiers have to hold together. An <code>occurrenceID</code>
+that appears on two rows does not identify either record — GBIF
+has no per-record flag for it, so dwccheck reports it under its own
+code, <code>DWCCHECK_DUPLICATE_OCCURRENCE_ID</code>. Inside an
+archive, the core file named by <code>meta.xml</code> has to be the
+file actually in the zip, and the core has to be occurrence data;
+an archive whose core holds something else is refused with a plain
+error. Extension files are listed in the report but not checked —
+they are not occurrence records, and the occurrence flags do not
+apply to them.</p>
+
+<h2>Check it locally first</h2>
+
+<pre><code>pip install dwccheck
+dwccheck check occurrences.csv
+dwccheck check dataset.zip</code></pre>
+
+<p>dwccheck runs the file-decidable subset of these checks on your
+machine, offline, standard library only. Every per-record finding
+is reported under the same flag GBIF itself would use, with the
+term and the row, and the run ends with a plain verdict line and an
+exit code to match (0 — no errors; errors and warnings are counted
+in the summary above it). Malformed input fails with one clean
+error line and exit code 2, never a traceback. What it does not
+decide is also stated plainly: it checks the subset of GBIF's
+checks that the file alone can settle, not the whole validator.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/dwccheck">dwccheck by RakTikoo</a> — free and open source (MIT). Also listed on <a href="https://bio.tools/dwccheck">bio.tools</a>.</p>
+</footer>
+
+</body>
+</html>
