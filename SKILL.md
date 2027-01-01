@@ -29,7 +29,7 @@ Check one occurrence file:
 dwccheck check occurrences.csv
 ```
 
-A Darwin Core Archive is checked the same way — its core occurrence file is read from the zip, and the report names it on an `archive core:` line:
+A Darwin Core Archive is checked the same way — its core occurrence file is read from the zip, and the report names it on an `archive core:` line. Occurrence-shaped extension files are checked too, each under its own `file: <archive> → <extension>` block:
 
 ```bash
 dwccheck check dataset.zip
@@ -54,5 +54,5 @@ Findings print one per line: `row N: FLAG [term] — message` for record problem
 - No border or gazetteer checks: coordinates are never compared against any map, coastline or country boundary, so GBIF's `COUNTRY_COORDINATE_MISMATCH` and its negated-coordinate flags are not produced. Swapped coordinates are only flagged for the one signature decidable from the file alone (latitude outside ±90 that becomes valid when the pair is swapped); an in-range swapped pair cannot be told from a genuine record and is not claimed.
 - No taxon matching: whether `scientificName` matches GBIF's taxonomic backbone needs GBIF's server. Offline, a name is only checked for being present.
 - The bundled ISO country table answers one question only — do `country` and `countryCode` in the same row name the same country? An unusual but legitimate country-name spelling can still be flagged `COUNTRY_INVALID`; the code column is what GBIF keys on.
-- Archives: the core file only. A Darwin Core Archive's extension files are listed in the report but not checked — they are not occurrence records. An archive whose core is not occurrence data is refused with a plain error, and Darwin Core Data Package (DwC-DP) datasets are not supported (they use a JSON descriptor, not `meta.xml`).
+- Archives: the core file and occurrence-shaped extensions. A Darwin Core Archive's core occurrence file is checked, and so is each extension file whose rowType names an occurrence table or whose declared fields carry occurrence terms (findings name the extension file); extensions that are not occurrence-shaped are listed but not checked. A missing or unreadable extension gets one file-level error and the rest are still checked. An archive whose core is not occurrence data is refused with a plain error, and Darwin Core Data Package (DwC-DP) datasets are not supported (they use a JSON descriptor, not `meta.xml`).
 - Footprint geometry is not judged: `footprintWKT` is checked for being interpretable, valid-shape WKT, but whether it contains the record's coordinates (`FOOTPRINT_WKT_MISMATCH`) is not attempted. Geological-context terms and DNA-sequence terms are not checked. Terms with no GBIF occurrence flag (for example `sex`, `lifeStage`) are not vocabulary-checked rather than checked under an invented flag, and a coordinate uncertainty of exactly 0 is not flagged.

@@ -49,26 +49,59 @@ def build_parser():
     return parser
 
 
+def _finding_line(f):
+    where = f"row {f.row}" if f.row else "file"
+    term = f" [{f.term}]" if f.term else ""
+    return f"{where}: {f.flag}{term} — {f.message}"
+
+
 def _format_text(result):
     findings = result["findings"]
     summary = result["summary"]
     lines = []
     lines.append(f"file: {result['file']}")
+    details = []
     if "archive" in result:
         info = result["archive"]
+        details = info.get("extension_details", [])
         lines.append(f"archive core: {info['core']} "
                      "(Darwin Core Archive)")
-        if info["extensions"]:
+        checked = [d["location"] for d in details]
+        ext_sources = []
+        for f in findings:
+            if f.source and f.source not in ext_sources:
+                ext_sources.append(f.source)
+        if checked:
+            lines.append("archive extensions checked: "
+                         + ", ".join(checked))
+        not_checked = [x for x in info["extensions"]
+                       if x not in checked and x not in ext_sources]
+        if not_checked:
             lines.append("archive extensions (not checked): "
-                         + ", ".join(info["extensions"]))
+                         + ", ".join(not_checked))
     lines.append(f"rows checked: {result['rows']} data rows, "
                  f"{len(result['columns'])} columns")
-    if findings:
+    core_findings = [f for f in findings if not f.source]
+    if core_findings:
         lines.append("")
+        for f in core_findings:
+            lines.append(_finding_line(f))
+    details_by_location = {d["location"]: d for d in details}
+    sources = [d["location"] for d in details]
+    for f in findings:
+        if f.source and f.source not in sources:
+            sources.append(f.source)
+    for source in sources:
+        lines.append("")
+        lines.append(f"file: {result['file']} → {source}")
+        detail = details_by_location.get(source)
+        if detail is not None:
+            lines.append(f"rows checked: {detail['rows']} data rows, "
+                         f"{len(detail['columns'])} columns")
         for f in findings:
-            where = f"row {f.row}" if f.row else "file"
-            term = f" [{f.term}]" if f.term else ""
-            lines.append(f"{where}: {f.flag}{term} — {f.message}")
+            if f.source == source:
+                lines.append(_finding_line(f))
+    if findings:
         lines.append("")
     lines.append(f"summary: {summary['errors']} error(s), "
                  f"{summary['warnings']} warning(s)")
@@ -96,10 +129,16 @@ def _format_json(result):
 def _format_csv(result):
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["row", "flag", "severity", "term", "value", "message"])
+    with_source = any(f.source for f in result["findings"])
+    header = ["row", "flag", "severity", "term", "value", "message"]
+    if with_source:
+        header.append("source")
+    writer.writerow(header)
     for f in result["findings"]:
-        writer.writerow([f.row, f.flag, f.severity, f.term, f.value,
-                         f.message])
+        row = [f.row, f.flag, f.severity, f.term, f.value, f.message]
+        if with_source:
+            row.append(f.source)
+        writer.writerow(row)
     return buf.getvalue().rstrip("\n")
 
 

@@ -306,6 +306,9 @@ FLAG_DEFINITIONS = {
         "(dwccheck file-level check.)"),
     "DWCCHECK_DUPLICATE_TERM": ("error",
         "The same header appears twice. (dwccheck file-level check.)"),
+    "DWCCHECK_EXTENSION_UNREADABLE": ("error",
+        "A file listed as an archive extension in meta.xml is missing "
+        "from the zip or cannot be read. (dwccheck file-level check.)"),
 }
 
 # The flags dwccheck emits that come from GBIF's vocabulary.
@@ -455,20 +458,27 @@ class Finding:
     """One check result. row is the file line number (header is row 1),
     or 0 for a file-level finding."""
 
-    __slots__ = ("row", "flag", "severity", "term", "value", "message")
+    __slots__ = ("row", "flag", "severity", "term", "value", "message",
+                 "source")
 
-    def __init__(self, row, flag, term, value, message):
+    def __init__(self, row, flag, term, value, message, source=""):
         self.row = row
         self.flag = flag
         self.severity = FLAG_DEFINITIONS[flag][0]
         self.term = term
         self.value = value
         self.message = message
+        # Extension file a finding came from inside an archive ("" for
+        # the core file or a plain occurrence file).
+        self.source = source
 
     def as_dict(self):
-        return {"row": self.row, "flag": self.flag,
+        data = {"row": self.row, "flag": self.flag,
                 "severity": self.severity, "term": self.term,
                 "value": self.value, "message": self.message}
+        if self.source:
+            data["source"] = self.source
+        return data
 
     def __repr__(self):
         return (f"Finding(row={self.row}, flag={self.flag!r}, "
@@ -649,14 +659,93 @@ def _resolve_member(names, base, location):
     return matches[0] if len(matches) == 1 else None
 
 
-def read_dwca(path):
-    """Read a Darwin Core Archive (.zip with meta.xml). Returns
-    (fieldnames, rows, info), where info is {"core": <location>,
-    "extensions": [<location>, ...]}. The core occurrence file is
-    parsed with the dialect meta.xml declares (delimiter, quoting,
-    encoding, header lines); extension files are listed in info but
-    not read — they are not occurrence records. Raises DwcError with
-    a one-line message on any archive problem."""
+def _dialect(elem, path):
+    """The delimiter/quoting/encoding/header settings meta.xml declares
+    on a <core> or <extension> element. Raises DwcError with a one-line
+    message when any of them is unusable."""
+    encoding = (elem.get("encoding") or "UTF-8").strip() or "UTF-8"
+    # utf-8-sig decodes plain UTF-8 identically and also tolerates
+    # a BOM, matching read_occurrence_file.
+    codec = ("utf-8-sig" if encoding.replace("_", "-").lower()
+             in ("utf-8", "utf8") else encoding)
+    delimiter = _meta_unescape(elem.get("fieldsTerminatedBy") or "\\t")
+    if len(delimiter) != 1:
+        raise DwcError(f"{path}: meta.xml fieldsTerminatedBy "
+                       f"{elem.get('fieldsTerminatedBy')!r} is not "
+                       "a single character.")
+    enclosed = elem.get("fieldsEnclosedBy")
+    enclosed = '"' if enclosed is None else _meta_unescape(enclosed)
+    if enclosed == "":
+        quotechar, quoting = '"', csv.QUOTE_NONE
+    elif len(enclosed) == 1:
+        quotechar, quoting = enclosed, csv.QUOTE_MINIMAL
+    else:
+        raise DwcError(f"{path}: meta.xml fieldsEnclosedBy "
+                       f"{elem.get('fieldsEnclosedBy')!r} is not a "
+                       "single character.")
+    try:
+        ignore = int(elem.get("ignoreHeaderLines") or 1)
+    except ValueError:
+        raise DwcError(f"{path}: meta.xml ignoreHeaderLines "
+                       f"{elem.get('ignoreHeaderLines')!r} is not "
+                       "a number.")
+    return encoding, codec, delimiter, quotechar, quoting, ignore
+
+
+def _extension_fields_from_meta(ext):
+    """The column names an <extension> element declares with <field>,
+    ordered by index, or None when it declares none or one is unusable."""
+    fields = _meta_children(ext, "field")
+    if not fields:
+        return None
+    columns = []
+    for field in fields:
+        index, term = field.get("index"), field.get("term")
+        if index is None or not term:
+            return None
+        try:
+            columns.append((int(index), _term_short_name(term)))
+        except ValueError:
+            return None
+    columns.sort(key=lambda pair: pair[0])
+    return [name for _index, name in columns]
+
+
+def _extension_headerless_fields(ext):
+    """Column names for a headerless extension file (ignoreHeaderLines=0),
+    ordered by index, with the <coreid> column named 'id'. Returns None
+    when the metadata does not describe every column."""
+    if not _meta_children(ext, "field"):
+        return None
+    columns = []
+    coreid = _meta_first(ext, "coreid")
+    if coreid is None:
+        coreid = _meta_first(ext, "id")
+    if coreid is not None and coreid.get("index") is not None:
+        try:
+            columns.append((int(coreid.get("index")), "id"))
+        except ValueError:
+            return None
+    for field in _meta_children(ext, "field"):
+        index, term = field.get("index"), field.get("term")
+        if index is None or not term:
+            return None
+        try:
+            columns.append((int(index), _term_short_name(term)))
+        except ValueError:
+            return None
+    columns.sort(key=lambda pair: pair[0])
+    return [name for _index, name in columns]
+
+
+def _read_archive(path):
+    """Parse a Darwin Core Archive (.zip with meta.xml). Returns
+    (fieldnames, rows, info, extensions): the parsed core occurrence
+    file, info {"core": <location>, "extensions": [<location>, ...]},
+    and one descriptor per listed extension file carrying its meta.xml
+    dialect, declared fields and raw zip bytes (read later by
+    check_archive). Raises DwcError with a one-line message on any
+    archive problem that makes the core unreadable."""
     path = Path(path)
     try:
         archive = zipfile.ZipFile(path)
@@ -713,38 +802,13 @@ def read_dwca(path):
             raw = archive.read(member)
         except Exception as exc:
             raise DwcError(f"could not read {location} in {path}: {exc}")
-        encoding = (core.get("encoding") or "UTF-8").strip() or "UTF-8"
-        # utf-8-sig decodes plain UTF-8 identically and also tolerates
-        # a BOM, matching read_occurrence_file.
-        codec = ("utf-8-sig" if encoding.replace("_", "-").lower()
-                 in ("utf-8", "utf8") else encoding)
+        encoding, codec, delimiter, quotechar, quoting, ignore = _dialect(
+            core, path)
         try:
             text = raw.decode(codec)
         except Exception:
             raise DwcError(f"{path}: core file {location!r} is not "
                            f"valid {encoding} text.")
-        delimiter = _meta_unescape(core.get("fieldsTerminatedBy")
-                                   or "\\t")
-        if len(delimiter) != 1:
-            raise DwcError(f"{path}: meta.xml fieldsTerminatedBy "
-                           f"{core.get('fieldsTerminatedBy')!r} is not "
-                           "a single character.")
-        enclosed = core.get("fieldsEnclosedBy")
-        enclosed = '"' if enclosed is None else _meta_unescape(enclosed)
-        if enclosed == "":
-            quotechar, quoting = '"', csv.QUOTE_NONE
-        elif len(enclosed) == 1:
-            quotechar, quoting = enclosed, csv.QUOTE_MINIMAL
-        else:
-            raise DwcError(f"{path}: meta.xml fieldsEnclosedBy "
-                           f"{core.get('fieldsEnclosedBy')!r} is not a "
-                           "single character.")
-        try:
-            ignore = int(core.get("ignoreHeaderLines") or 1)
-        except ValueError:
-            raise DwcError(f"{path}: meta.xml ignoreHeaderLines "
-                           f"{core.get('ignoreHeaderLines')!r} is not "
-                           "a number.")
         label = f"{path}: {location}"
         if ignore >= 1:
             fieldnames, rows = _parse_delimited(
@@ -763,12 +827,51 @@ def read_dwca(path):
         extensions = []
         for ext in _meta_children(root, "extension"):
             ext_files = _meta_first(ext, "files")
-            if ext_files is not None:
-                for loc_elem in _meta_children(ext_files, "location"):
-                    if loc_elem.text and loc_elem.text.strip():
-                        extensions.append(loc_elem.text.strip())
-        info = {"core": location, "extensions": extensions}
-        return fieldnames, rows, info
+            if ext_files is None:
+                continue
+            locations = [loc_elem.text.strip()
+                         for loc_elem in _meta_children(ext_files, "location")
+                         if loc_elem.text and loc_elem.text.strip()]
+            row_type = (ext.get("rowType") or "").strip()
+            declared = _extension_fields_from_meta(ext)
+            headerless = _extension_headerless_fields(ext)
+            try:
+                dialect = _dialect(ext, path)
+                dialect_error = None
+            except DwcError as exc:
+                dialect = None
+                dialect_error = str(exc)
+            for loc in locations:
+                desc = {"location": loc, "row_type": row_type,
+                        "fields": declared,
+                        "headerless_fields": headerless,
+                        "dialect": dialect,
+                        "dialect_error": dialect_error}
+                member = _resolve_member(names, base, loc)
+                desc["member"] = member
+                desc["raw"] = None
+                desc["read_error"] = None
+                if member is not None:
+                    try:
+                        desc["raw"] = archive.read(member)
+                    except Exception as exc:
+                        desc["read_error"] = str(exc)
+                extensions.append(desc)
+        info = {"core": location,
+                "extensions": [desc["location"] for desc in extensions]}
+        return fieldnames, rows, info, extensions
+
+
+def read_dwca(path):
+    """Read a Darwin Core Archive (.zip with meta.xml). Returns
+    (fieldnames, rows, info), where info is {"core": <location>,
+    "extensions": [<location>, ...]}. The core occurrence file is
+    parsed with the dialect meta.xml declares (delimiter, quoting,
+    encoding, header lines); extension files are listed in info and
+    checked by check_archive when they are occurrence-shaped. Raises
+    DwcError with a one-line message on any archive problem."""
+    fieldnames, rows, info, _extensions = _read_archive(path)
+    return fieldnames, rows, info
 
 
 # ---------------------------------------------------------------------------
@@ -1294,8 +1397,10 @@ def check_row(row, seen_occurrence_ids, findings):
                 f"required term {term} is empty on this row."))
 
     # --- occurrenceID uniqueness ----------------------------------------
+    # An extension table links many rows to one core occurrence, so it
+    # passes seen_occurrence_ids=None to skip uniqueness there.
     occ_id = _cell(row, "occurrenceID")
-    if occ_id:
+    if occ_id and seen_occurrence_ids is not None:
         if occ_id in seen_occurrence_ids:
             findings.append(Finding(
                 rowno, "DWCCHECK_DUPLICATE_OCCURRENCE_ID", "occurrenceID",
@@ -1624,7 +1729,8 @@ def check_file(path):
     checked instead. Returns a dict with keys:
     file, rows, columns, findings (list of Finding), summary
     {errors, warnings, flags: {flag: count}}. Archive results also
-    carry an 'archive' key: {"core": location, "extensions": [...]}."""
+    carry an 'archive' key: {"core": location, "extensions": [...],
+    "checked_extensions": [...], "extension_details": [...]}."""
     probe = Path(path)
     if probe.is_file() and (probe.suffix.lower() == ".zip"
                             or zipfile.is_zipfile(probe)):
@@ -1635,15 +1741,141 @@ def check_file(path):
     return result
 
 
+# Terms that make a table occurrence-shaped when an extension's rowType
+# does not say so itself.
+_OCCURRENCE_SHAPE_TERMS = frozenset(REQUIRED_TERMS) | frozenset(
+    RECOMMENDED_TERMS) | frozenset({
+        "modified", "dateIdentified", "georeferencedDate", "year", "month",
+        "day", "startDayOfYear", "endDayOfYear", "typeStatus", "continent",
+        "country", "footprintWKT", "footprintSRS", "references",
+        "verbatimDepth", "verbatimElevation", "minimumElevationInMeters",
+        "maximumElevationInMeters", "minimumDepthInMeters",
+        "maximumDepthInMeters", "elevation", "depth", "coordinatePrecision",
+    })
+
+
+def _extension_is_occurrence_shaped(desc, text):
+    """Whether an extension file holds occurrence-shaped records the
+    per-record checks apply to: its rowType names an occurrence table,
+    or its declared fields (meta.xml, or the header row when meta.xml
+    names none) carry occurrence terms."""
+    row_type = desc["row_type"]
+    short = _term_short_name(row_type).lower() if row_type else ""
+    if short and (short == "occurrence" or short.startswith("occurrence")
+                  or short.endswith("occurrence")):
+        return True
+    fields = desc["fields"]
+    if fields:
+        return any(name in _OCCURRENCE_SHAPE_TERMS for name in fields)
+    encoding, codec, delimiter, quotechar, quoting, ignore = desc["dialect"]
+    lines = [line for line in text.splitlines() if line.strip()]
+    skip = max(0, ignore - 1)
+    if len(lines) <= skip:
+        return False
+    names = [part.strip().strip(quotechar)
+             for part in lines[skip].split(delimiter)]
+    return any(name in _OCCURRENCE_SHAPE_TERMS for name in names)
+
+
+def _check_archive_extension(path, desc):
+    """Check one listed extension file. Returns (detail, findings):
+    detail is None when the file could not be checked as occurrence
+    data (not occurrence-shaped, or one file-level error); findings
+    carry source set to the extension's location."""
+    location = desc["location"]
+    findings = []
+
+    def problem(message):
+        return Finding(0, "DWCCHECK_EXTENSION_UNREADABLE", location,
+                       location, message, source=location)
+
+    if desc["dialect_error"]:
+        return None, [problem(
+            f"{path}: extension file {location!r} cannot be read: "
+            f"{desc['dialect_error']}")]
+    if desc["member"] is None:
+        return None, [problem(
+            f"{path}: extension file {location!r} is named in meta.xml "
+            "but is not in the archive.")]
+    if desc["read_error"] is not None:
+        return None, [problem(
+            f"{path}: extension file {location!r} could not be read: "
+            f"{desc['read_error']}")]
+
+    encoding, codec, delimiter, quotechar, quoting, ignore = desc["dialect"]
+    try:
+        text = desc["raw"].decode(codec)
+    except Exception:
+        return None, [problem(
+            f"{path}: extension file {location!r} is not valid "
+            f"{encoding} text.")]
+    if not _extension_is_occurrence_shaped(desc, text):
+        return None, []
+
+    try:
+        if ignore >= 1:
+            ext_fields, ext_rows = _parse_delimited(
+                text, f"{path}: {location}", delimiter, quotechar=quotechar,
+                quoting=quoting, skip_lines=ignore - 1)
+        else:
+            meta_names = desc["headerless_fields"]
+            if meta_names is None:
+                raise DwcError(
+                    f"{path}: meta.xml does not list the fields of "
+                    f"extension {location!r}, and it has no header row "
+                    "(ignoreHeaderLines=0).")
+            ext_fields, ext_rows = _parse_delimited(
+                text, f"{path}: {location}", delimiter, quotechar=quotechar,
+                quoting=quoting, fieldnames=meta_names)
+    except DwcError as exc:
+        return None, [problem(
+            f"{path}: extension file {location!r} could not be checked: "
+            f"{exc}")]
+
+    ext_findings = []
+    for row in ext_rows:
+        check_row(row, None, ext_findings)
+    for finding in ext_findings:
+        finding.source = location
+    ext_findings.sort(key=lambda f: (f.row, f.flag))
+    detail = {"location": location, "rows": len(ext_rows),
+              "columns": list(ext_fields)}
+    return detail, ext_findings
+
+
 def check_archive(path):
-    """Check the core occurrence file of a Darwin Core Archive.
-    Extension files are reported in result['archive'] but not
-    checked — they are not occurrence records."""
-    fieldnames, rows, info = read_dwca(path)
+    """Check a Darwin Core Archive: the core occurrence file, then any
+    extension file that is occurrence-shaped (rowType naming an
+    occurrence table, or declared fields carrying occurrence terms).
+    Extension files are checked row by row with the terms they declare;
+    their occurrenceID values link many rows to one core occurrence, so
+    uniqueness is not enforced there. A missing or unreadable extension
+    gives one file-level error and the rest are still checked. Other
+    extensions stay listed as not checked."""
+    fieldnames, rows, info, ext_descs = _read_archive(path)
     result = _run_checks(fieldnames, rows)
     result["file"] = str(path)
+    findings = result["findings"]
+    details = []
+    for desc in ext_descs:
+        detail, ext_findings = _check_archive_extension(path, desc)
+        if detail is not None:
+            details.append(detail)
+        findings.extend(ext_findings)
+    info["checked_extensions"] = [d["location"] for d in details]
+    info["extension_details"] = details
+    result["summary"] = _summarize(findings)
     result["archive"] = info
     return result
+
+
+def _summarize(findings):
+    errors = sum(1 for f in findings if f.severity == "error")
+    warnings = sum(1 for f in findings if f.severity == "warning")
+    flag_counts = {}
+    for f in findings:
+        flag_counts[f.flag] = flag_counts.get(f.flag, 0) + 1
+    return {"errors": errors, "warnings": warnings, "flags": flag_counts}
 
 
 def _run_checks(fieldnames, rows):
@@ -1702,17 +1934,11 @@ def _run_checks(fieldnames, rows):
         check_row(row, seen_occurrence_ids, findings)
 
     findings.sort(key=lambda f: (f.row, f.flag))
-    errors = sum(1 for f in findings if f.severity == "error")
-    warnings = sum(1 for f in findings if f.severity == "warning")
-    flag_counts = {}
-    for f in findings:
-        flag_counts[f.flag] = flag_counts.get(f.flag, 0) + 1
     return {
         "rows": len(rows),
         "columns": list(fieldnames),
         "findings": findings,
-        "summary": {"errors": errors, "warnings": warnings,
-                    "flags": flag_counts},
+        "summary": _summarize(findings),
     }
 
 
