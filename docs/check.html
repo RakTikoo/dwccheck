@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" href="icon.png">
+<title>Check a Darwin Core file before you upload it to GBIF — dwccheck web checker</title>
+<meta name="description" content="Check a Darwin Core occurrence file (CSV, TSV or a Darwin Core Archive zip) before you upload it to GBIF. Free, no install, nothing is uploaded: the real dwccheck checker runs in your browser and reports each problem under GBIF's own flag name.">
+<style>
+  :root{--ink:#1c2733;--muted:#5a6a78;--line:#d4dde4;--bg:#f6f8fa;--panel:#fff;--accent:#1f4e79;--ok:#1d7a3a;--bad:#b3261e;--warn:#9a6a00}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:880px;margin:0 auto;padding:28px 18px 60px}
+  h1{font-size:28px;margin:0 0 4px} h1 .name{color:var(--accent)}
+  .sub{color:var(--muted);margin:0 0 20px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin:0 0 18px}
+  label{font-weight:600;display:block;margin-bottom:6px}
+  textarea{width:100%;min-height:220px;resize:vertical;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:8px;padding:10px;color:var(--ink);background:#fbfcfd}
+  .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+  button{font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:#fff;padding:9px 18px}
+  button.secondary{background:#fff;color:var(--accent)} button:disabled{opacity:.55;cursor:wait}
+  .status{color:var(--muted)} .verdict{font-size:20px;font-weight:700;margin:0 0 6px}
+  .verdict.valid{color:var(--ok)} .verdict.invalid{color:var(--bad)}
+  ul.findings{margin:8px 0 0;padding-left:20px} ul.findings li{margin:5px 0}
+  .tag{display:inline-block;font-size:12px;font-weight:700;border-radius:4px;padding:1px 6px;margin-right:6px;color:#fff}
+  .tag.error{background:var(--bad)} .tag.warning{background:var(--warn)}
+  .rule{color:var(--muted);font-size:13px} .hidden{display:none}
+  .fineprint{color:var(--muted);font-size:14px} a{color:var(--accent)}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  .panel.dragging{outline:2px dashed var(--accent);outline-offset:-6px}
+  footer{margin-top:3rem;padding-top:1rem;border-top:1px solid #ddd;font-size:.9rem;color:#555}
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="name">dwccheck</span> — check a Darwin Core file before you upload it to GBIF</h1>
+  <p class="sub">
+    Preparing an occurrence dataset for GBIF? Check it here first, before you
+    submit. This page runs the real dwccheck checker in your browser and reports
+    each problem under GBIF's own flag name, with the row it sits on.
+    <strong>Nothing is uploaded</strong> — the file never leaves this page, and
+    nothing is stored.
+  </p>
+
+  <div class="panel" id="dropPanel">
+    <label for="text">Occurrence file contents (CSV or TSV)</label>
+    <textarea id="text" spellcheck="false" placeholder="occurrenceID,basisOfRecord,scientificName,eventDate,..."></textarea>
+    <p class="fineprint" style="margin:8px 0 0">You can also drag the file onto this panel and drop it — it is checked as soon as it loads. A Darwin Core Archive (.zip) can be dropped or chosen below, but cannot be pasted.</p>
+    <div class="row">
+      <button id="run" disabled>Loading the checker…</button>
+      <button id="sample" class="secondary" type="button">Try a sample file with known problems</button>
+      <span>
+        <label for="file" style="display:inline;font-weight:400;">or choose the file:</label>
+        <input id="file" type="file" accept=".csv,.tsv,.txt,.zip,text/csv,text/tab-separated-values,application/zip">
+      </span>
+    </div>
+    <p class="fineprint" style="margin:8px 0 0">Choosing a file, dropping one, or trying the sample runs the check straight away. Pasted text runs when you press “Check the file”.</p>
+    <p class="status" id="status">Loading the checker (a few seconds, first visit only)…</p>
+    <p class="fineprint">One file at a time. A single CSV/TSV occurrence file, or one
+    Darwin Core Archive zip: in an archive, the core occurrence file is checked, and so
+    is any extension file that holds occurrence records; other extension files are
+    listed as not checked. Very large files may be slow in a browser — the installable
+    tool has no such limit.</p>
+  </div>
+
+  <div class="panel hidden" id="resultPanel">
+    <p class="verdict" id="verdict"></p>
+    <p id="summary" class="fineprint"></p>
+    <ul class="findings" id="findings"></ul>
+    <div class="row">
+      <button id="report" class="secondary" type="button">Download the report (HTML)</button>
+    </div>
+    <p class="fineprint">
+      The report is one file you can save or send to a collaborator. It shows the
+      result, every problem found in plain words, and the file that was checked
+      (for an archive, the report names the archive instead of listing its contents).
+    </p>
+  </div>
+
+  <p class="fineprint">
+    dwccheck checks only what can be proven from the file alone, using GBIF's own
+    flag names for the problems GBIF would flag. It cannot compare coordinates
+    against a map, match names against GBIF's taxonomic backbone, or check a
+    Darwin Core Data Package (DwC-DP) dataset — those need GBIF's servers or data
+    the file does not carry. Free and open source (MIT) —
+    <a href="https://github.com/RakTikoo/dwccheck">the dwccheck repository</a> has
+    the full limits list and the installable version.
+  </p>
+
+  <footer>
+    <p><a href="index.html">dwccheck</a> · <a href="check-a-darwin-core-file.html">How to check a Darwin Core file</a> · <a href="why-validation-fails.html">Why a Darwin Core Archive fails validation</a></p>
+    <p><a href="https://github.com/RakTikoo/dwccheck">dwccheck by RakTikoo</a> — free and open source (MIT)</p>
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<script>
+"use strict";
+const SAMPLE = "occurrenceID,basisOfRecord,scientificName,eventDate,occurrenceStatus,decimalLatitude,decimalLongitude,geodeticDatum,coordinateUncertaintyInMeters,country,countryCode,individualCount\nurn:example:bad:0001,sighting,Quercus robur,2019-05-14,present,48.8566,2.3522,WGS84,30,France,FR,1\nurn:example:bad:0002,PreservedSpecimen,Panthera leo,2021-02-30,present,-1.4061,36.9541,WGS84,100,Kenya,KE,2\nurn:example:bad:0003,HumanObservation,Apis mellifera,2022-06-21,present,0.0,0.0,WGS84,15,Germany,DE,4\nurn:example:bad:0001,MachineObservation,Bubo bubo,2020-01-19,present,59.9139,10.7522,WGS84,250,Norway,NO,1\nurn:example:bad:0005,HumanObservation,Carcharodon carcharias,2018-11-30,common,151.2093,-33.8688,WGS84,500,Australia,AU,1\nurn:example:bad:0006,PreservedSpecimen,Tyrannosaurus rex,2999-07-02,present,45.0157,-109.8230,WGS84,1000,France,US,1\nurn:example:bad:0007,HumanObservation,Loxodonta africana,2017-03-15,absent,-2.3333,34.8333,WGS84,80,Kenya,KE,5\n,MaterialSample,Salmo salar,2016-09-09,present,64.1466,-21.9426,WGS84,60,Iceland,IS,1\nurn:example:bad:0009,HumanObservation,Rangifer tarandus,2015-12-24,present,95.0000,190.0000,WGS84,40,Canada,CA,1\nurn:example:bad:0010,HumanObservation,Ursus arctos,2014-04-01,present,46.8523,121.7603,not-a-datum,-5,United States,US,1\n";
+const SAMPLE_NAME = "occurrences_messy.csv";
+let pyodide=null, lastResult=null, lastBytes=null, lastName="occurrences.csv", sourceDesc="pasted text";
+const $=(id)=>document.getElementById(id);
+async function init(){
+  pyodide=await loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.27.7/full/"});
+  pyodide.FS.mkdir("/pkg"); pyodide.FS.mkdir("/pkg/dwccheck"); pyodide.FS.mkdir("/work");
+  for(const f of ["__init__.py","__main__.py","cli.py","core.py","countries_data.py","report.py","terms_data.py"]){
+    const r=await fetch("py/dwccheck/"+f); if(!r.ok) throw new Error("could not load "+f);
+    pyodide.FS.writeFile("/pkg/dwccheck/"+f, await r.text());
+  }
+  pyodide.runPython("import sys; sys.path.insert(0,'/pkg')");
+  $("status").textContent="Checker ready. It runs the same code as the dwccheck tool you can install, here in your browser.";
+  const b=$("run"); b.disabled=false; b.textContent="Check the file";
+}
+function esc(s){return String(s).replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function safeName(n){ return (n||"occurrences.csv").split(/[\\/]/).pop().replace(/[^\w.\- ]/g,"_") || "occurrences.csv"; }
+async function runCheck(){
+  let bytes;
+  if(lastBytes){ bytes=lastBytes; }
+  else { const t=$("text").value; if(!t.trim()){$("status").textContent="Choose a file, paste its contents, or use the sample first.";return;} bytes=new TextEncoder().encode(t); if(!/\.(csv|tsv|txt)$/i.test(lastName)) lastName="pasted-occurrences.csv"; }
+  pyodide.globals.set("inp", bytes); pyodide.globals.set("fname", safeName(lastName));
+  const jsonText=pyodide.runPython([
+    "import json",
+    "from dwccheck import core",
+    "_path='/work/'+fname",
+    "open(_path,'wb').write(bytes(inp.to_py()))",
+    "try:",
+    "    _r=core.check_file(_path)",
+    "    _out={'rows':_r['rows'],'columns':_r['columns'],'summary':_r['summary'],'findings':[{'row':f.row,'flag':f.flag,'severity':f.severity,'term':f.term,'value':f.value,'message':f.message,'source':f.source} for f in _r['findings']]}",
+    "    _a=_r.get('archive')",
+    "    _out['archive']={'core':_a['core'],'extensions':_a['extensions'],'checked_extensions':_a['checked_extensions']} if _a else None",
+    "except core.DwcError as _e:",
+    "    _out={'error':str(_e)}",
+    "json.dumps(_out)"
+  ].join("\n"));
+  lastResult=JSON.parse(jsonText); lastBytes=bytes; showResult();
+}
+function compactList(nums, label){
+  const shown=nums.length<=8?nums.join(", "):(nums.slice(0,8).join(", ")+" +"+(nums.length-8)+" more");
+  return label+" "+shown;
+}
+const PLAIN={
+  "GEODETIC_DATUM_ASSUMED_WGS84":{headline:"The file does not say which map datum its coordinates use.", fix:"GBIF will assume WGS84 (the GPS datum). If the coordinates were recorded against a different datum, every point can land in the wrong place. To fix it: add a geodeticDatum column naming the datum, WGS84 for GPS coordinates."},
+  "DWCCHECK_UNKNOWN_TERM":{headline:"A column name is not a Darwin Core term.", fix:"GBIF ignores any column whose name is not an exact Darwin Core term, so that data is silently dropped. To fix it: rename the column to the exact term (spelling and capitals matter), or remove the column if the data is not needed."},
+  "COORDINATE_OUT_OF_RANGE":{headline:"A coordinate is outside the range a map allows.", fix:"Latitude must sit between -90 and 90 and longitude between -180 and 180. A value outside that usually means the two were swapped, or a sign or decimal point went wrong. To fix it: correct the value in that row."}
+};
+function renderFindings(r){
+  const ul=$("findings"); ul.innerHTML="";
+  if(r.error){const li=document.createElement("li"); li.textContent=r.error; ul.appendChild(li); return;}
+  if(!r.findings.length){const li=document.createElement("li"); li.textContent="No findings. Nothing in this file breaks a rule dwccheck checks."; ul.appendChild(li); return;}
+  const groups=new Map();
+  for(const f of r.findings){ const k=f.severity+"|"+f.flag+"|"+f.term; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(f); }
+  for(const g of groups.values()){
+    const f0=g[0], li=document.createElement("li");
+    const tag='<span class="tag '+(f0.severity==="error"?"error":"warning")+'">'+f0.severity+'</span>';
+    const rows=g.map(f=>f.row).filter(x=>x>0);
+    const where=rows.length?compactList(rows,"rows"):"whole file";
+    const srcs=[...new Set(g.map(f=>f.source).filter(Boolean))];
+    const srcNote=srcs.length?(" in "+srcs.join(", ")):"";
+    const msgs=[...new Set(g.map(f=>f.message))];
+    const plain=PLAIN[f0.flag];
+    if(plain){
+      li.innerHTML=tag+"<strong>"+esc(plain.headline)+"</strong> "+esc(plain.fix)+' <span class="rule">('+esc(msgs.join("; "))+" — flag "+esc(f0.flag)+(f0.term?", term "+esc(f0.term):"")+", "+where+srcNote+")</span>";
+    } else if(g.length===1){
+      li.innerHTML=tag+esc(f0.message)+' <span class="rule">(flag '+esc(f0.flag)+(f0.term?", term "+esc(f0.term):"")+", "+where+srcNote+")</span>";
+    } else {
+      li.innerHTML=tag+esc(msgs.slice(0,3).join("; "))+(msgs.length>3?" …":"")+' <span class="rule">(flag '+esc(f0.flag)+(f0.term?", term "+esc(f0.term):"")+", ×"+g.length+", "+where+srcNote+")</span>";
+    }
+    ul.appendChild(li);
+  }
+}
+function showResult(){
+  const r=lastResult, panel=$("resultPanel"); panel.classList.remove("hidden");
+  const v=$("verdict");
+  const shown=sourceDesc==="pasted text"?"the pasted text":(sourceDesc==="sample"?"the sample file":lastName);
+  if(r.error){
+    v.textContent="COULD NOT CHECK — the file could not be read"; v.className="verdict invalid";
+    $("summary").textContent="Checked "+shown+". "+r.error;
+    renderFindings(r); panel.scrollIntoView({behavior:"smooth",block:"nearest"}); return;
+  }
+  const errs=r.summary.errors, warns=r.summary.warnings;
+  v.textContent=errs?("FAIL — "+errs+" error"+(errs===1?"":"s")+" found"):("PASS — no errors"+(warns?(", "+warns+" warning"+(warns===1?"":"s")):""));
+  v.className="verdict "+(errs?"invalid":"valid");
+  const dirty=new Set(r.findings.map(f=>f.row).filter(x=>x>0));
+  const clean=r.rows-dirty.size;
+  let s="Checked "+shown+": "+r.rows+" data rows, "+r.columns.length+" columns, "+r.findings.length+" finding"+(r.findings.length===1?"":"s")+". "+clean+" of "+r.rows+" data rows clean — no problems found in "+(clean===1?"it":"them")+".";
+  if(r.archive){
+    const notChecked=r.archive.extensions.filter(x=>!r.archive.checked_extensions.includes(x));
+    s+=" The archive's core file is "+r.archive.core+".";
+    if(r.archive.checked_extensions.length) s+=" Extension file(s) checked: "+r.archive.checked_extensions.join(", ")+".";
+    if(notChecked.length) s+=" Extension file(s) not checked (not occurrence records): "+notChecked.join(", ")+".";
+  }
+  $("summary").textContent=s;
+  renderFindings(r);
+  panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+function buildReport(){
+  pyodide.globals.set("inp", lastBytes); pyodide.globals.set("fname", safeName(lastName));
+  pyodide.globals.set("when", new Date().toISOString().slice(0,16).replace("T"," ")+" UTC");
+  return pyodide.runPython([
+    "from dwccheck import core",
+    "from dwccheck.report import build_html_report",
+    "from dwccheck import __version__",
+    "_path='/work/'+fname",
+    "open(_path,'wb').write(bytes(inp.to_py()))",
+    "_r=core.check_file(_path)",
+    "_s=_r['summary']",
+    "_iszip = fname.lower().endswith('.zip')",
+    "_art='(Darwin Core Archive — the archive file itself was checked; its member files are not listed here.)' if _iszip else bytes(inp.to_py()).decode('utf-8', errors='replace')[:20000]",
+    "build_html_report(tool='dwccheck', version=__version__, repo_url='https://github.com/RakTikoo/dwccheck', verdict_label='FAIL' if _s['errors'] else 'PASS', verdict_class='invalid' if _s['errors'] else 'valid', summary=f'Checked {fname}: {_r[\"rows\"]} data rows, {len(_r[\"columns\"])} columns — {_s[\"errors\"]} error(s), {_s[\"warnings\"]} warning(s).', findings=[(f.severity, f.flag + (f' [{f.term}]' if f.term else ''), (f'row {f.row}: ' if f.row else 'file: ') + f.message + (f' (in {f.source})' if f.source else '')) for f in _r['findings']], artefact_label='File checked', artefact_text=_art, when=when)"
+  ].join("\n"));
+}
+$("run").addEventListener("click", ()=>{ runCheck(); });
+$("text").addEventListener("input", ()=>{ lastBytes=null; lastName="pasted-occurrences.csv"; sourceDesc="pasted text"; });
+$("sample").addEventListener("click", ()=>{ $("text").value=SAMPLE; lastBytes=new TextEncoder().encode(SAMPLE); lastName=SAMPLE_NAME; sourceDesc="sample"; if(pyodide) runCheck(); });
+async function loadFile(file){ if(!file) return; lastName=file.name; sourceDesc="file"; lastBytes=new Uint8Array(await file.arrayBuffer()); if(!/\.zip$/i.test(file.name)) $("text").value=new TextDecoder("utf-8",{fatal:false}).decode(lastBytes).slice(0,4000); if(pyodide) runCheck(); }
+$("file").addEventListener("change", (ev)=>{ loadFile(ev.target.files[0]); });
+const dropPanel=$("dropPanel");
+["dragenter","dragover"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.add("dragging"); }));
+["dragleave","drop"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.remove("dragging"); }));
+dropPanel.addEventListener("drop",(ev)=>{ const f=ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0]; if(f) loadFile(f); });
+$("report").addEventListener("click", ()=>{ if(!lastResult || lastResult.error) return; const blob=new Blob([buildReport()],{type:"text/html"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="dwccheck-report-"+lastName.replace(/\.(csv|tsv|txt|zip)$/i,"")+".html"; a.click(); URL.revokeObjectURL(a.href); });
+init().catch((err)=>{ $("status").textContent="The checker could not be loaded ("+err.message+"). Check your connection and reload the page."; });
+</script>
+</body>
+</html>
