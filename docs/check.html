@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
 <script>try{if(localStorage.getItem("rk-theme")==="dark"){document.documentElement.dataset.theme="dark"}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/png" href="icon.png">
@@ -61,7 +62,7 @@
     <textarea id="text" spellcheck="false" placeholder="occurrenceID,basisOfRecord,scientificName,eventDate,..."></textarea>
     <p class="fineprint" style="margin:8px 0 0">You can also drag the file onto this panel and drop it — it is checked as soon as it loads. A Darwin Core Archive (.zip) can be dropped or chosen below, but cannot be pasted.</p>
     <div class="row">
-      <button id="run" disabled>Loading the checker…</button>
+      <button id="run">Check the file</button>
       <button id="sample" class="secondary" type="button">Try a sample file with known problems</button>
       <span>
         <label for="file" style="display:inline;font-weight:400;">or choose the file:</label>
@@ -69,7 +70,7 @@
       </span>
     </div>
     <p class="fineprint" style="margin:8px 0 0">Choosing a file, dropping one, or trying the sample runs the check straight away. Pasted text runs when you press “Check the file”.</p>
-    <p class="status" id="status">Loading the checker (a few seconds, first visit only)…</p>
+    <p class="status" id="status">The checker loads when you press “Check the file”, try the sample, or drop a file — the first load can take a little while; after that, checks are instant.</p>
     <p class="fineprint">One file at a time. A single CSV/TSV occurrence file, or one
     Darwin Core Archive zip: in an archive, the core occurrence file is checked, and so
     is any extension file that holds occurrence records; other extension files are
@@ -108,13 +109,13 @@
   </footer>
 </main>
 
-<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
 <script>
 "use strict";
 const SAMPLE = "occurrenceID,basisOfRecord,scientificName,eventDate,occurrenceStatus,decimalLatitude,decimalLongitude,geodeticDatum,coordinateUncertaintyInMeters,country,countryCode,individualCount\nurn:example:bad:0001,sighting,Quercus robur,2019-05-14,present,48.8566,2.3522,WGS84,30,France,FR,1\nurn:example:bad:0002,PreservedSpecimen,Panthera leo,2021-02-30,present,-1.4061,36.9541,WGS84,100,Kenya,KE,2\nurn:example:bad:0003,HumanObservation,Apis mellifera,2022-06-21,present,0.0,0.0,WGS84,15,Germany,DE,4\nurn:example:bad:0001,MachineObservation,Bubo bubo,2020-01-19,present,59.9139,10.7522,WGS84,250,Norway,NO,1\nurn:example:bad:0005,HumanObservation,Carcharodon carcharias,2018-11-30,common,151.2093,-33.8688,WGS84,500,Australia,AU,1\nurn:example:bad:0006,PreservedSpecimen,Tyrannosaurus rex,2999-07-02,present,45.0157,-109.8230,WGS84,1000,France,US,1\nurn:example:bad:0007,HumanObservation,Loxodonta africana,2017-03-15,absent,-2.3333,34.8333,WGS84,80,Kenya,KE,5\n,MaterialSample,Salmo salar,2016-09-09,present,64.1466,-21.9426,WGS84,60,Iceland,IS,1\nurn:example:bad:0009,HumanObservation,Rangifer tarandus,2015-12-24,present,95.0000,190.0000,WGS84,40,Canada,CA,1\nurn:example:bad:0010,HumanObservation,Ursus arctos,2014-04-01,present,46.8523,121.7603,not-a-datum,-5,United States,US,1\n";
 const SAMPLE_NAME = "occurrences_messy.csv";
 let pyodide=null, lastResult=null, lastBytes=null, lastName="occurrences.csv", sourceDesc="pasted text";
 const $=(id)=>document.getElementById(id);
+let enginePromise=null;
 async function init(){
   pyodide=await loadPyodide({indexURL:"https://cdn.jsdelivr.net/pyodide/v0.27.7/full/"});
   pyodide.FS.mkdir("/pkg"); pyodide.FS.mkdir("/pkg/dwccheck"); pyodide.FS.mkdir("/work");
@@ -224,17 +225,40 @@ function buildReport(){
     "build_html_report(tool='dwccheck', version=__version__, repo_url='https://github.com/RakTikoo/dwccheck', verdict_label='FAIL' if _s['errors'] else 'PASS', verdict_class='invalid' if _s['errors'] else 'valid', summary=f'Checked {fname}: {_r[\"rows\"]} data rows, {len(_r[\"columns\"])} columns — {_s[\"errors\"]} error(s), {_s[\"warnings\"]} warning(s).', findings=[(f.severity, f.flag + (f' [{f.term}]' if f.term else ''), (f'row {f.row}: ' if f.row else 'file: ') + f.message + (f' (in {f.source})' if f.source else '')) for f in _r['findings']], artefact_label='File checked', artefact_text=_art, when=when)"
   ].join("\n"));
 }
-$("run").addEventListener("click", ()=>{ runCheck(); });
+$("run").addEventListener("click", ()=>{ runWhenReady(runCheck); });
 $("text").addEventListener("input", ()=>{ lastBytes=null; lastName="pasted-occurrences.csv"; sourceDesc="pasted text"; });
-$("sample").addEventListener("click", ()=>{ $("text").value=SAMPLE; lastBytes=new TextEncoder().encode(SAMPLE); lastName=SAMPLE_NAME; sourceDesc="sample"; if(pyodide) runCheck(); });
-async function loadFile(file){ if(!file) return; lastName=file.name; sourceDesc="file"; lastBytes=new Uint8Array(await file.arrayBuffer()); if(!/\.zip$/i.test(file.name)) $("text").value=new TextDecoder("utf-8",{fatal:false}).decode(lastBytes).slice(0,4000); if(pyodide) runCheck(); }
+$("sample").addEventListener("click", ()=>{ $("text").value=SAMPLE; lastBytes=new TextEncoder().encode(SAMPLE); lastName=SAMPLE_NAME; sourceDesc="sample"; runWhenReady(runCheck); });
+async function loadFile(file){ if(!file) return; lastName=file.name; sourceDesc="file"; lastBytes=new Uint8Array(await file.arrayBuffer()); if(!/\.zip$/i.test(file.name)) $("text").value=new TextDecoder("utf-8",{fatal:false}).decode(lastBytes).slice(0,4000); runWhenReady(runCheck); }
 $("file").addEventListener("change", (ev)=>{ loadFile(ev.target.files[0]); });
 const dropPanel=$("dropPanel");
 ["dragenter","dragover"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.add("dragging"); }));
 ["dragleave","drop"].forEach(t=>dropPanel.addEventListener(t,(ev)=>{ ev.preventDefault(); dropPanel.classList.remove("dragging"); }));
 dropPanel.addEventListener("drop",(ev)=>{ const f=ev.dataTransfer&&ev.dataTransfer.files&&ev.dataTransfer.files[0]; if(f) loadFile(f); });
 $("report").addEventListener("click", ()=>{ if(!lastResult || lastResult.error) return; const blob=new Blob([buildReport()],{type:"text/html"}); const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="dwccheck-report-"+lastName.replace(/\.(csv|tsv|txt|zip)$/i,"")+".html"; a.click(); URL.revokeObjectURL(a.href); });
-init().catch((err)=>{ $("status").textContent="The checker could not be loaded ("+err.message+"). Check your connection and reload the page."; });
+function loadEngineScript(){
+  return new Promise((resolve,reject)=>{
+    const s=document.createElement("script");
+    s.src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js";
+    s.onload=resolve;
+    s.onerror=()=>reject(new Error("could not load pyodide.js"));
+    document.head.appendChild(s);
+  });
+}
+function ensureEngine(){
+  if(!enginePromise){
+    enginePromise=(async()=>{
+      $("status").textContent="Loading the checking engine — the first load can take a little while; after that, checks are instant.";
+      await loadEngineScript();
+      await init();
+    })().catch((err)=>{
+      enginePromise=null;
+      $("status").textContent="The checker could not be loaded ("+err.message+"). Check your connection and reload the page.";
+      throw err;
+    });
+  }
+  return enginePromise;
+}
+function runWhenReady(fn){ ensureEngine().then(fn).catch(()=>{}); }
 </script>
 </body>
 </html>
