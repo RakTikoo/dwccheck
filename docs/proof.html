@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Measured results — dwccheck by RakTikoo</title>
+<meta name="description" content="dwccheck's own numbers from a run anyone can repeat: 45 flags, 105 tests passing, a generated corpus covering all 249 countries in its bundled table pinned at zero findings, and the two shipped examples re-run.">
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.55; color: #1a1a1a; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.7rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  pre { background: #f6f6f6; padding: 0.8rem 1rem; border-radius: 6px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; margin: 1rem 0; }
+  th, td { border: 1px solid #ccc; padding: 0.35rem 0.7rem; text-align: left; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid #ddd; font-size: 0.9rem; color: #555; }
+  a { color: #0b5cad; }
+</style>
+</head>
+<body>
+
+<h1>Measured results: dwccheck on its own corpus</h1>
+
+<p>These are dwccheck's own numbers, from a run anyone can repeat.
+dwccheck checks a Darwin Core occurrence file (CSV or TSV) — or a
+Darwin Core Archive, a <code>.zip</code> with <code>meta.xml</code>,
+whose core occurrence file is checked, along with any
+occurrence-shaped extension file — locally, before upload to GBIF,
+and reports the subset of GBIF's occurrence-issue flags that can be
+decided from the file alone. This page reports only what was measured
+on dwccheck's own fixtures. It makes no claim about any other tool.</p>
+
+<table>
+  <tr><th>Run</th><th>Value</th></tr>
+  <tr><td>Corpus</td><td>the project's own test fixtures and shipped examples (see Method)</td></tr>
+  <tr><td>Date of the recorded run</td><td>2027-01-01</td></tr>
+  <tr><td>Result</td><td><strong>105 of 105 tests passed; 0 failures</strong></td></tr>
+</table>
+
+<h2>The flag set</h2>
+
+<table>
+  <tr><th>Measure</th><th>Count</th></tr>
+  <tr><td>Flags the tool can emit</td><td>45</td></tr>
+  <tr><td>Of those, GBIF's own OccurrenceIssue flags</td><td>38 (27 error, 11 warning)</td></tr>
+  <tr><td>File-level codes of this tool's own (<code>DWCCHECK_…</code>)</td><td>7 (5 error, 2 warning)</td></tr>
+  <tr><td>Error severity, total</td><td>32</td></tr>
+  <tr><td>Warning severity, total</td><td>13</td></tr>
+</table>
+
+<p><code>dwccheck flags</code> prints every flag with GBIF's
+definition of it; the counts above are that command's output,
+counted on 2027-01-01.</p>
+
+<h2>The test suite and the examples</h2>
+
+<pre><code>$ python3 run_tests.py
+Ran 105 tests — OK
+
+$ dwccheck check examples/occurrences_clean.csv
+file: examples/occurrences_clean.csv
+rows checked: 6 data rows, 23 columns
+summary: 0 error(s), 0 warning(s)
+result: PASS — no errors found. — exit 0
+
+$ dwccheck check examples/occurrences_messy.csv
+file: examples/occurrences_messy.csv
+rows checked: 10 data rows, 12 columns
+summary: 12 error(s), 4 warning(s)
+result: FAIL — fix the errors before uploading to GBIF. — exit 1</code></pre>
+
+<p>The messy example's individual findings are listed in the full
+run; the summary lines above are shown exactly as printed.</p>
+
+<p>The 105 tests (stdlib <code>unittest</code>, no dependencies)
+cover: every check on valid and invalid values, including the
+adversarial cases — non-existent dates, swapped coordinates,
+duplicate IDs, vocabulary near-misses, a valid in-range pair that
+must <em>not</em> be called swapped, and <code>eventID</code> repeats
+that must <em>not</em> be called duplicates; file problems (missing
+file, empty file, header-only, ragged rows, BOM + CRLF, TSV) all
+failing with clean one-line errors, never tracebacks; hand-built
+Darwin Core Archives checked against the same findings as the plain
+files — including occurrence-shaped extension files, whose findings
+name the file they came from — and malformed archives failing just
+as cleanly; a generated valid corpus cycling all 249 countries in
+the bundled table, pinned at zero errors and zero warnings; the
+shareable HTML report (<code>--format html</code>), which is
+self-contained and carries a “Checked by dwccheck” line; and the
+two shipped examples, whose outputs are pinned byte-for-byte
+against golden files.</p>
+
+<p>Archive support was also verified directly on 2027-01-01: a
+Darwin Core Archive built from the clean example (a
+<code>.zip</code> containing <code>meta.xml</code> and
+<code>occurrence.csv</code>) was checked with
+<code>dwccheck check</code> and reported
+<code>archive core: occurrence.csv (Darwin Core Archive)</code>,
+6 data rows, 23 columns, 0 errors, 0 warnings, exit 0.</p>
+
+<h2>Method</h2>
+
+<p>The numbers on this page were produced by running the tool's own
+test suite and its two shipped examples in the project source tree
+on the date above, and by counting the output of
+<code>dwccheck flags</code>. The generated all-countries corpus is
+part of that test suite: it is built by the tests and must produce
+zero findings for the suite to pass. Re-run it yourself:</p>
+
+<pre><code>git clone https://github.com/RakTikoo/dwccheck
+cd dwccheck
+python3 run_tests.py
+dwccheck check examples/occurrences_clean.csv
+dwccheck check examples/occurrences_messy.csv</code></pre>
+
+<h2>Honest limits</h2>
+
+<ul>
+  <li><strong>No agreement rate with the real GBIF validator is claimed.</strong> The flag definitions and vocabularies are GBIF's published ones, pinned in tests — but dwccheck has not been run against a labelled set of real datasets with known validator outcomes, so no percentage agreement is stated.</li>
+  <li><strong>Map and backbone checks are out of scope by design</strong> — no coordinate-versus-country comparison, no taxon matching — so no number here says anything about the GBIF flags that need them.</li>
+  <li><strong>Archives:</strong> the core occurrence file and occurrence-shaped extensions are checked; extensions that are not occurrence-shaped are listed but not checked, and Darwin Core Data Package (DwC-DP) datasets are not supported.</li>
+  <li>The test corpus is the project's own. It pins the behaviour the flags describe; it is not independent evidence about files in the wild.</li>
+  <li><strong>Our numbers only.</strong> This page reports dwccheck's measured behaviour on dwccheck's corpus. It makes no claim about any other tool.</li>
+</ul>
+
+<h2>Install</h2>
+
+<pre><code>pip install dwccheck
+dwccheck check occurrences.csv</code></pre>
+
+<p>Requires Python 3.10+. No dependencies — standard library only —
+and everything runs offline.</p>
+
+<footer>
+  <p><a href="https://github.com/RakTikoo/dwccheck">dwccheck by RakTikoo</a> — free and open source (MIT)</p>
+</footer>
+
+</body>
+</html>
