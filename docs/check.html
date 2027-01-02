@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>try{if(localStorage.getItem("rk-theme")==="dark"){document.documentElement.dataset.theme="dark"}}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/png" href="icon.png">
 <title>Check a Darwin Core file before you upload it to GBIF — dwccheck web checker</title>
@@ -29,6 +30,19 @@
   code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
   .panel.dragging{outline:2px dashed var(--accent);outline-offset:-6px}
   footer{margin-top:3rem;padding-top:1rem;border-top:1px solid #ddd;font-size:.9rem;color:#555}
+
+  /* Dark theme — honoured when chosen on the storefront (raktikoo.github.io); this page's own design stays light otherwise. */
+  html[data-theme="dark"]{color-scheme:dark;--ink:#E9EFF4;--muted:#96A5B1;--line:rgba(233,239,244,.18);--bg:#0A0E11;--panel:#121A20;--ok:#3fb96f;--bad:#f26d63;--warn:#e0a83c}
+  html[data-theme="dark"] a{color:#5ea9e6}
+  html[data-theme="dark"] h1 .name{color:#5ea9e6}
+  html[data-theme="dark"] button.secondary{background:#121A20;color:#5ea9e6}
+  html[data-theme="dark"] textarea{background:#0E1419}
+  html[data-theme="dark"] input[type=text],html[data-theme="dark"] input[type=date],html[data-theme="dark"] input[type=number],html[data-theme="dark"] select{background:#0E1419}
+  html[data-theme="dark"] pre.out{background:#0E1419}
+  html[data-theme="dark"] table.rowtab td.k{background:#0E1419}
+  html[data-theme="dark"] .tag.error,html[data-theme="dark"] .tag.block{background:#b3261e}
+  html[data-theme="dark"] .tag.warning,html[data-theme="dark"] .tag.caution{background:#9a6a00}
+  html[data-theme="dark"] footer{border-top-color:rgba(233,239,244,.13);color:#96A5B1}
 </style>
 </head>
 <body>
