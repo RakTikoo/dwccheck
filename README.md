@@ -9,6 +9,8 @@ Today, finding out what GBIF thinks of your dataset means uploading it to the GB
 
 ![dwccheck terminal demo](docs/demo.gif)
 
+**Web page:** https://raktikoo.github.io/tools/dwccheck/
+
 ## Install
 
 ```console
