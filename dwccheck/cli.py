@@ -1,7 +1,7 @@
 """Command-line interface for dwccheck.
 
 Subcommands:
-  dwccheck check FILE [--format text|json|csv]
+  dwccheck check FILE [--format text|json|csv|html]
       Pre-flight check a Darwin Core occurrence file (CSV or TSV)
       or a Darwin Core Archive (.zip with meta.xml — its core
       occurrence file is checked) before upload to GBIF. Findings
@@ -21,8 +21,10 @@ import io
 import json
 import sys
 
+from . import __version__
 from . import core
 from .core import DwcError
+from .report import build_html_report
 
 
 def build_parser():
@@ -41,8 +43,9 @@ def build_parser():
     chk.add_argument("file", help="the occurrence file or archive "
                                   "to check")
     chk.add_argument("--format", default="text",
-                     choices=("text", "json", "csv"),
-                     help="report format (default: text)")
+                     choices=("text", "json", "csv", "html"),
+                     help="report format (default: text); html writes "
+                          "one self-contained shareable report page")
     sub.add_parser(
         "flags", help="list the flags dwccheck can emit, with "
                       "GBIF's definitions")
@@ -142,9 +145,39 @@ def _format_csv(result):
     return buf.getvalue().rstrip("\n")
 
 
+def _format_html(result):
+    summary = result["summary"]
+    findings = [
+        (f.severity,
+         f.flag + (f" [{f.term}]" if f.term else ""),
+         (f"row {f.row}: " if f.row else "file: ") + f.message
+         + (f" (in {f.source})" if f.source else ""))
+        for f in result["findings"]
+    ]
+    try:
+        with open(result["file"], encoding="utf-8", errors="replace") as fh:
+            artefact = fh.read(20000)
+    except OSError:
+        artefact = "(could not re-read the checked file)"
+    verdict = "FAIL" if summary["errors"] else "PASS"
+    return build_html_report(
+        tool="dwccheck", version=__version__,
+        repo_url="https://github.com/RakTikoo/dwccheck",
+        verdict_label=verdict,
+        verdict_class="invalid" if summary["errors"] else "valid",
+        summary=(f"Checked {result['file']}: {result['rows']} data rows, "
+                 f"{len(result['columns'])} columns — {summary['errors']} "
+                 f"error(s), {summary['warnings']} warning(s)."),
+        findings=findings,
+        artefact_label="File checked",
+        artefact_text=artefact)
+
+
 def cmd_check(args):
     result = core.check_file(args.file)
-    if args.format == "json":
+    if args.format == "html":
+        print(_format_html(result))
+    elif args.format == "json":
         print(_format_json(result))
     elif args.format == "csv":
         print(_format_csv(result))

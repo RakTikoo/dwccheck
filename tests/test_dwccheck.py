@@ -1353,3 +1353,28 @@ class GoldenOutputTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHtmlReport(unittest.TestCase):
+    def _run_html(self, name):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["check", str(ROOT / "examples" / name),
+                             "--format", "html"])
+        return code, buf.getvalue()
+
+    def test_html_report_messy_is_self_contained_fail(self):
+        code, page = self._run_html("occurrences_messy.csv")
+        self.assertEqual(code, 1)
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("dwccheck report", page)
+        self.assertIn("FAIL", page)
+        self.assertIn("occurrences_messy.csv", page)
+        self.assertNotIn("<script", page)
+        self.assertNotIn("http://", page.replace(
+            "https://github.com/RakTikoo/dwccheck", ""))
+
+    def test_html_report_clean_passes(self):
+        code, page = self._run_html("occurrences_clean.csv")
+        self.assertEqual(code, 0)
+        self.assertIn("PASS", page)
